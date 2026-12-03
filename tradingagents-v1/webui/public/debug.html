@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+  <link rel="icon" type="image/png" href="/favicon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TradingAgents 调试页</title>
+<h1>TradingAgents 调试页</h1>
+<label>代码或名称 <input id="lookupQuery" maxlength="32" value="贵州茅台"></label>
+<button id="lookup">查询</button>
+<select id="matches" aria-label="查询结果"></select>
+<pre id="lookupOutput"></pre>
+<label>代码 <input id="symbol" maxlength="32" value="600519"></label>
+<label>模型 <select id="model"></select></label>
+<label>问题 <textarea id="question" maxlength="2000"></textarea></label>
+<button id="cost">查看费用提示</button>
+<p id="notice"></p>
+<label><input id="confirm" type="checkbox">我确认本次分析会产生模型费用</label>
+<button id="analyze" disabled>发起分析</button>
+<button id="cancel" disabled>取消分析</button>
+<p id="status" role="status"></p>
+<h2>SSE 事件</h2>
+<pre id="events"></pre>
+<h2>历史任务</h2>
+<button id="refresh">刷新历史</button>
+<pre id="history"></pre>
+<script src="/js/debug.js" defer></script>
+</html>

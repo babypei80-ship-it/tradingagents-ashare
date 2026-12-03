@@ -1,0 +1,31 @@
+{
+  "source": "historical HS300 constituent backtest (example summary)",
+  "disclaimer": "示例/历史回测汇总，不构成投资建议",
+  "period": {
+    "start": "2023-11-28",
+    "end": "2026-11-27"
+  },
+  "universe": "沪深300历史成分回测",
+  "benchmark": {
+    "name": "沪深300",
+    "cumulativeReturn": 0.1548
+  },
+  "strategies": {
+    "趋势回踩": {
+      "cumulativeReturn": -0.1943,
+      "maxDrawdown": -0.4158,
+      "sharpe": -0.25,
+      "trades": 529,
+      "label": "历史回测负收益",
+      "negative": true
+    },
+    "放量突破": {
+      "cumulativeReturn": 0.0575,
+      "maxDrawdown": -0.2733,
+      "sharpe": 0.2,
+      "trades": 371,
+      "label": "历史回测",
+      "negative": false
+    }
+  }
+}

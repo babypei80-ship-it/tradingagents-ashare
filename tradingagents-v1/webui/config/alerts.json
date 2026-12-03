@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "source": "example",
+  "dataDate": "2026-01-01",
+  "items": [
+    {
+      "code": "600519",
+      "name": "示例贵州茅台",
+      "type": "example",
+      "note": "演示数据，不是真实持仓建议"
+    },
+    {
+      "code": "510300",
+      "name": "示例沪深300ETF",
+      "type": "example",
+      "note": "演示数据，不是真实持仓建议"
+    }
+  ]
+}

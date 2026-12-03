@@ -1,0 +1,18 @@
+{
+  "Codes": [
+    "600519.SH",
+    "000001.SZ",
+    "510300.SH",
+    "510500.SH",
+    "159915.SZ"
+  ],
+  "SshHost": "your-snapshot-host.example.com",
+  "SshUser": "snapshot",
+  "SshPort": 22,
+  "LocalPort": 18765,
+  "RemotePort": 18765,
+  "KeyPath": "%USERPROFILE%/.ssh/tdx-snapshot/id_ed25519",
+  "KnownHostsPath": "%USERPROFILE%/.ssh/tdx-snapshot/known_hosts",
+  "TokenPath": "%USERPROFILE%/.ssh/tdx-snapshot/snapshot-token",
+  "OutputPath": "%LOCALAPPDATA%/TradingAgents/cloud-snapshot/snapshot-latest.json"
+}

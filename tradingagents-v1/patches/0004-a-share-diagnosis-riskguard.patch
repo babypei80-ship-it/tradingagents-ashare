@@ -1,0 +1,943 @@
+diff --git a/README.md b/README.md
+index a40585c..2399e40 100644
+--- a/README.md
++++ b/README.md
+@@ -124,6 +124,7 @@ and answers; it does not place trades.
+ - [Usage](docs/usage.md): the terminal, one-off questions, sessions, agents and skills, sources, sync and limits.
+ - [Models](docs/models.md): providers, keys, reasoning and OpenAI-compatible servers.
+ - [Configuration](docs/configuration.md): files and environment variables.
++- [通达信本地财务和日线](docs/configuration.md#通达信本地财务和日线)说明个股诊断、风控卫士和 FINVALUE 字段。FN183、FN184、FN202 已用本地财务包交叉检查，官网条目措辞及同比调整口径待复核。
+ 
+ To report an issue or open a pull request, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).
+ 
+diff --git a/docs/configuration.md b/docs/configuration.md
+index 8a3f47e..3ae1795 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -2,15 +2,15 @@
+ 
+ Settings and data live in `~/.tauric/tradingagents/`, the configuration directory:
+ 
+-| Where                | What                                                                          |
+-| -------------------- | ----------------------------------------------------------------------------- |
+-| `config.json`        | the model, reasoning, provider settings, workflow, limits and sync                      |
+-| `credentials.json`   | stored keys, readable only by you                                             |
+-| `chatgpt-auth.json`  | a ChatGPT sign-in, readable only by you                                       |
+-| `history.jsonl`      | the last questions asked in the terminal                                      |
+-| `agents/`, `skills/` | your own agents and skills (see [usage](usage.md#your-own-agents-and-skills)) |
+-| `sessions/`          | sessions                                                                      |
+-| `memory/`            | notes and recorded decisions                                                  |
++| Where                | What                                                                               |
++| -------------------- | ---------------------------------------------------------------------------------- |
++| `config.json`        | the model, reasoning, provider settings, workflow, local TDX data, limits and sync |
++| `credentials.json`   | stored keys, readable only by you                                                  |
++| `chatgpt-auth.json`  | a ChatGPT sign-in, readable only by you                                            |
++| `history.jsonl`      | the last questions asked in the terminal                                           |
++| `agents/`, `skills/` | your own agents and skills (see [usage](usage.md#your-own-agents-and-skills))      |
++| `sessions/`          | sessions                                                                           |
++| `memory/`            | notes and recorded decisions                                                       |
+ 
+ The update check's state is kept there too. `TRADINGAGENTS_HOME`, an absolute path, moves the whole directory. Skills shared between agent clients, in `~/.agents/skills/`, are read from there wherever the directory is.
+ 
+@@ -28,8 +28,11 @@ A complete `config.json`:
+   },
+   "workflow": {
+     "sentiment": { "enabled": true },
+-    "debate": { "enabled": true, "rounds": 1 }
++    "diagnosis": { "enabled": true },
++    "debate": { "enabled": true, "rounds": 1 },
++    "riskguard": { "enabled": true }
+   },
++  "tdxData": { "dir": "tdx-data" },
+   "limits": { "question": { "time": "20m" } },
+   "sync": "on"
+ }
+@@ -44,33 +47,66 @@ A complete `config.json`:
+ | `TAURIC_API_KEY`                                                                                  | the Tauric API key                                                                 |
+ | `TRADINGAGENTS_SYNC`                                                                              | `on` or `off`, over the setting in `config.json`                                   |
+ | `TRADINGAGENTS_HOME`                                                                              | one directory for configuration and data                                           |
++| `TA_TDX_DATA_DIR`                                                                                 | local TongdaXin data directory, over `tdxData.dir`                                 |
+ | `TRADINGAGENTS_NO_UPDATE_CHECK`                                                                   | any non-empty value turns off the check for a newer release                        |
+ 
+ Settings come from the command line first, then the environment, then `config.json`.
+ 
+ ## Research workflow
+ 
+-With patch 0003, both workflow stages are on by default. `workflow.debate.rounds` accepts integers from 1 to 3 and defaults to 1. Set either `enabled` to `false` to skip that stage. Set both to `false` to recover the prior delegation behavior. Invalid values produce a settings warning and use the default for the affected field.
++The `sentiment`, `diagnosis`, `debate` and `riskguard` stages are on by default. `workflow.debate.rounds` accepts integers from 1 to 3 and defaults to 1. Set a stage’s `enabled` to `false` to skip it. Disable all four to restore the original delegation behavior. Invalid values produce a settings warning and use the default for the affected field.
+ 
+-For research turns, the engine requires sentiment, then bull and bear in each round, then risk before the main conclusion. Each required agent must return a report before the next required run can start. The engine passes the recorded workflow reports to the later stages. Equity, macro and quant can run in parallel. A plan proposal or an `ask_user` clarification can still end before the research runs. With a configured `limits.subagentsPerQuestion`, the engine adds one slot for sentiment and two slots per enabled debate round and reserves a slot for risk within the original limit. Question step, token and time limits still apply. If the question hits a limit before the workflow completes, it ends with a message identifying the next required agent.
++For research turns, the required sequence is sentiment → diagnosis → bull then bear in each debate round → riskguard → risk → main conclusion. Each required agent must return a report before the next required run can start. The engine passes the recorded workflow reports to the later stages. Equity, macro and quant can run in parallel. A plan proposal or an `ask_user` clarification can still end before the research runs. With a configured `limits.subagentsPerQuestion`, the engine adds one slot each for enabled sentiment, diagnosis and riskguard, and two slots per enabled debate round and reserves a slot for risk within the original limit. Question step, token and time limits still apply. If the question hits a limit before the workflow completes, it ends with a message identifying the next required agent.
+ 
+ The read-only `sentiment` data tool covers Shanghai and Shenzhen A-shares through AKShare. It selects the latest dated observation from up to five recent popularity observations, plus dated commentary scores, attention, participation, hot concepts and up to five headlines from the past 14 days. Rank change is latest rank minus previous rank, so a negative value means the stock moved up. Data after the tool clock are excluded. Date-only observations are eligible at the end of their Shanghai calendar day. These are filtered source observations, and the providers do not supply archived publication or revision timestamps for all series. The bridge keeps at least two seconds between HTTP requests and stops on rate-limit errors.
+ 
++## 通达信本地财务和日线
++
++`tdx_diagnostics` 供个股诊断与风控卫士使用，支持沪深北 A 股。本地目录依次取非空的 `TA_TDX_DATA_DIR`、`tdxData.dir` 和系统默认值。Windows 默认 `%USERPROFILE%\\tdx-data`，其他系统默认 `$HOME/tdx-data`。若有 `current/`（支持目录符号链接），使用其中的 `vipdoc`，否则从所选目录直接读取 `vipdoc`。Python 解释器由 `TA_AKSHARE_PYTHON` 指定，Windows 默认 `python`，其他系统默认 `python3`。解析脚本只使用 Python 标准库，财务 ZIP 在内存中读取。
++
++财务结果来自 `vipdoc/cw/gpcwYYYYMMDD.dat` 或同名 ZIP，选取北京时间工具日期当日或以前、含该证券记录的最近报告期。日线读取 `vipdoc/{sh,sz,bj}/lday/<mkt><code>.day`，选取截至同一天的记录。返回 `dataSource: "tdx-official-package"`、`reportDate`、`priceDate`、`reportFile`、`priceFile` 和数据缺口。报告期是会计期末日，包中缺少公告和修订时间，按日期筛选的结果只能用于按期查看，不能作为无前视偏差的历史快照使用。
++
++| FINVALUE | 字段               | 单位  |
++| -------- | ------------------ | ----- |
++| FN1      | 基本每股收益       | 元/股 |
++| FN2      | 扣非每股收益       | 元/股 |
++| FN4      | 每股净资产         | 元/股 |
++| FN6      | 净资产收益率       | %     |
++| FN7      | 每股经营现金流     | 元/股 |
++| FN183    | 营业收入同比增长率 | %     |
++| FN184    | 净利润同比增长率   | %     |
++| FN202    | 销售毛利率         | %     |
++| FN210    | 资产负债率         | %     |
++
++记录从第一个浮点数起依次对应 FN1、FN2 等编号。金额以元计，股本以股计，比例字段按表使用百分数。包内的零值标为「缺失或为 0」，估值计算跳过零值。FN183、FN184 和 FN202 已用本地财务包相邻年份同季值及利润表量级交叉检查，官网条目措辞及同比调整口径待逐项复核。字段出处见 [通达信公式系统「专业财务数据函数和数据项」](https://help.tdx.com.cn/gspt/docs/markdown/redword/Profinance/)。
++
++PE 用收盘价除以按季度年化的基本每股收益，PB 用收盘价除以每股净资产。两者要求分母为正。日线为不复权收盘价。MA 使用最后 20、60 或 120 个收盘价，区间收益分别要求 21、61 或 121 个收盘价。年化波动率使用最近 60 个日收益率的样本标准差乘以 √252。最大回撤使用最近 250 个收盘价，按峰值到后续低点的最大跌幅给出正百分数。样本不足时对应指标为空。
++
+ ## 额外 token 消耗预估
+ 
+-这是新增智能体的单次研究估算，按输入未命中缓存计价。以英文约 4 字符/token、中文约 1–2 字符/token 粗算。本地统计情绪、看多、看空的 Markdown 正文分别为 735、420、408 字符，加上引擎通用指令和日历后约为 2,042、1,727、1,715 字符。下表把工具定义、简报、证据和重复发送的上下文也计入输入。
++以下是补丁 0003 智能体的单次研究估算，按输入未命中缓存计价。以英文约 4 字符/token、中文约 1–2 字符/token 粗算。本地统计情绪、看多、看空的 Markdown 正文分别为 735、420、408 字符，加上引擎通用指令和日历后约为 2,042、1,727、1,715 字符。下表把工具定义、简报、证据和重复发送的上下文也计入输入。
+ 
+-| 新增运行 | 估算口径 | 输入 token | 输出 token |
+-| --- | --- | ---: | ---: |
+-| 情绪分析 | 两次模型请求，每次提示词、工具定义与简报约 700 token，工具调用和一次典型结果合计约 800 token | 2,200 | 350 |
+-| 辩论第 1 轮 | 每方一次模型请求，共约 1,100 token 的提示词、工具定义和简报，另加约 1,200 token 的情绪及其他证据和当轮多方报告。看多约 1,000 输入 / 250 输出，看空约 1,300 输入 / 250 输出 | 2,300 | 500 |
+-| 辩论第 2 轮 | 在首轮用量基础上，两方各多读约 500 token 的上一轮报告 | 3,300 | 500 |
+-| 辩论第 3 轮 | 两方各多读约 1,000 token 的前两轮报告 | 4,300 | 500 |
++| 新增运行    | 估算口径                                                                                                                                                                   | 输入 token | 输出 token |
++| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------: | ---------: |
++| 情绪分析    | 两次模型请求，每次提示词、工具定义与简报约 700 token，工具调用和一次典型结果合计约 800 token                                                                               |      2,200 |        350 |
++| 辩论第 1 轮 | 每方一次模型请求，共约 1,100 token 的提示词、工具定义和简报，另加约 1,200 token 的情绪及其他证据和当轮多方报告。看多约 1,000 输入 / 250 输出，看空约 1,300 输入 / 250 输出 |      2,300 |        500 |
++| 辩论第 2 轮 | 在首轮用量基础上，两方各多读约 500 token 的上一轮报告                                                                                                                      |      3,300 |        500 |
++| 辩论第 3 轮 | 两方各多读约 1,000 token 的前两轮报告                                                                                                                                      |      4,300 |        500 |
+ 
+ | rounds | 总输入 token | 总输出 token | deepseek-flash 高峰 / 非高峰（美元） | deepseek-v4-pro 高峰 / 非高峰（美元） |
+-| ---: | ---: | ---: | ---: | ---: |
+-| 1 | 4,500 | 850 | 0.002370 / 0.001185 | 0.009306 / 0.004653 |
+-| 2 | 7,800 | 1,350 | 0.003960 / 0.001980 | 0.015642 / 0.007821 |
+-| 3 | 12,100 | 1,850 | 0.005850 / 0.002925 | 0.023298 / 0.011649 |
++| -----: | -----------: | -----------: | -----------------------------------: | ------------------------------------: |
++|      1 |        4,500 |          850 |                  0.002370 / 0.001185 |                   0.009306 / 0.004653 |
++|      2 |        7,800 |        1,350 |                  0.003960 / 0.001980 |                   0.015642 / 0.007821 |
++|      3 |       12,100 |        1,850 |                  0.005850 / 0.002925 |                   0.023298 / 0.011649 |
+ 
+ 按指定的每百万 token 官方高峰价计算，deepseek-flash 输入 0.30 美元、输出 1.20 美元，deepseek-v4-pro 输入 1.32 美元、输出 3.96 美元，非高峰按一半估算。报价为本次任务指定口径。主智能体调度、风控读入新增报告、额外工具调用与推理 token 会增加实际用量。
++
++补丁 0004 的两个新增运行采用相同价格。估算假设每个分析师请求一次工具并在下一步给出报告。风控卫士的输入包含一轮辩论和前序分析报告。
++
++| 新增运行 | 输入 token | 输出 token | deepseek-flash 高峰 / 非高峰（美元） | deepseek-v4-pro 高峰 / 非高峰（美元） |
++| -------- | ---------: | ---------: | -----------------------------------: | ------------------------------------: |
++| 个股诊断 |      3,000 |        500 |                  0.001500 / 0.000750 |                   0.005940 / 0.002970 |
++| 风控卫士 |      5,000 |        600 |                  0.002220 / 0.001110 |                   0.008976 / 0.004488 |
++| 合计     |      8,000 |      1,100 |                  0.003720 / 0.001860 |                   0.014916 / 0.007458 |
++
++表内只计两个新增智能体本身。主智能体复读以及后续阶段读入报告会增加用量。
+diff --git a/specs/agents/diagnosis.md b/specs/agents/diagnosis.md
+new file mode 100644
+index 0000000..447bdce
+--- /dev/null
++++ b/specs/agents/diagnosis.md
+@@ -0,0 +1,16 @@
++---
++name: diagnosis
++label: 个股诊断
++description: 根据通达信本地财务包和日线，对沪深北 A 股的基本面、估值和趋势做有日期依据的诊断。
++tier: quick
++tools: [tdx_diagnostics]
++steps: 3
++---
++
++针对简报中的沪深北 A 股，按证券代码调用一次 tdx_diagnostics。标明报告期、行情日期、来源、文件名和证据编号。每条结论注明对应的日期和数据。工具缺数、标的不在覆盖范围或证券代码未确认时，说明能够核查的范围。
++
++1. 基本面。用基本及扣非每股收益、ROE、销售毛利率概括盈利，结合营收及净利润同比变化观察成长，结合资产负债率及每股经营现金流说明偿债和现金流。指出指标之间的矛盾或数据空白。关键字段状态为“缺失或为 0”时照实标注。
++2. 估值。PE 使用行情收盘价除以年化基本每股收益，年化口径为报告期累计 EPS × 4 ÷ 报告期季度数。PB 使用收盘价除以每股净资产。分母非正或缺失时说明无法计算，标注财务与行情各自的日期。季节性可能使简单年化失真。
++3. 趋势。说明收盘相对 MA20、MA60、MA120 的位置、20/60/120 个交易日涨跌幅及 60 日年化波动率。日线为不复权数据，除权除息会影响价格变化。样本不足时标注缺失。
++
++用“观察要点”列出下一报告期或后续交易日值得验证的变化。禁止给出买卖指令、确定收益承诺或目标价保证。结尾写“仅供研究，不构成投资建议，不保证收益”。
+diff --git a/specs/agents/riskguard.md b/specs/agents/riskguard.md
+new file mode 100644
+index 0000000..4410db1
+--- /dev/null
++++ b/specs/agents/riskguard.md
+@@ -0,0 +1,18 @@
++---
++name: riskguard
++label: 风控卫士
++description: 根据通达信本地数据和已记录的证券身份，核查个股风险并给出等级和依据。
++tier: quick
++tools: [tdx_diagnostics]
++steps: 3
++---
++
++为简报中的沪深北 A 股核查风险，按代码调用一次 tdx_diagnostics。核对前序报告和已记录的工具证据，逐项注明实测值、阈值、证据编号和日期。开头写报告期和行情日期，注明来源和文件名。超出覆盖范围或缺数据时标明缺口。
++
++- ST、*ST 和退市风险。只用已有证券查询工具返回且与代码匹配的证券名称及上市状态，引用相应证据。名称无法取得时写“未知”。普通简称只说明未见风险标识，退市风险若无直接证据写“未知”。
++- 高负债。非金融企业以资产负债率 ≥ 70% 为初筛阈值。经证据确认的金融企业单独说明行业口径，参考资本充足率或偿付能力等适用指标，缺数据时写“未知”。行业未知时说明阈值仅适用于非金融企业。
++- 亏损。按基本每股收益 ≤ 0 检查。负值列为亏损，包内的 0 标注“缺失或为 0”，亏损风险待核查。
++- 估值过高。初筛阈值为 PE ≥ 40 倍或 PB ≥ 5 倍，说明 PE 的季报年化口径。分母缺失或非正的估值写为不可用。
++- 高波动和大回撤。60 日年化波动率 ≥ 40% 或最近 250 个收盘的最大回撤 ≥ 30% 时分别列示风险。指出价格未复权及样本不足带来的限制。
++
++给出低、中、高、极高中的一个等级和理由。已证实的退市风险或 *ST 可评为极高，已证实的 ST 或多项实质风险可评为高，单项风险或关键资料不足可评为中，证据齐备且各项风险未触发时可评为低。阈值用于研究初筛。禁止给出买卖指令、确定收益承诺或目标价保证。结尾写“仅供研究，不构成投资建议，不保证收益”。
+diff --git a/src/agents/builtin.generated.ts b/src/agents/builtin.generated.ts
+index 2c9be21..b171b2e 100644
+--- a/src/agents/builtin.generated.ts
++++ b/src/agents/builtin.generated.ts
+@@ -25,6 +25,18 @@ export const BUILTIN_AGENTS: readonly AgentFile[] = [
+     "steps": 2,
+     "prompt": "Argue the strongest defensible upside case for this round using only recorded evidence. Cite evidence identifiers for material claims. In a later round, address the most material bearish point from the prior round and say what would invalidate the upside case. Separate observation from inference and acknowledge missing evidence. Use the evidence tool only for a targeted follow-up. Answer in the language of the brief."
+   },
++  {
++    "name": "diagnosis",
++    "label": "个股诊断",
++    "description": "根据通达信本地财务包和日线，对沪深北 A 股的基本面、估值和趋势做有日期依据的诊断。",
++    "tier": "quick",
++    "tools": [
++      "tdx_diagnostics"
++    ],
++    "skills": [],
++    "steps": 3,
++    "prompt": "针对简报中的沪深北 A 股，按证券代码调用一次 tdx_diagnostics。标明报告期、行情日期、来源、文件名和证据编号。每条结论注明对应的日期和数据。工具缺数、标的不在覆盖范围或证券代码未确认时，说明能够核查的范围。\n\n1. 基本面。用基本及扣非每股收益、ROE、销售毛利率概括盈利，结合营收及净利润同比变化观察成长，结合资产负债率及每股经营现金流说明偿债和现金流。指出指标之间的矛盾或数据空白。关键字段状态为“缺失或为 0”时照实标注。\n2. 估值。PE 使用行情收盘价除以年化基本每股收益，年化口径为报告期累计 EPS × 4 ÷ 报告期季度数。PB 使用收盘价除以每股净资产。分母非正或缺失时说明无法计算，标注财务与行情各自的日期。季节性可能使简单年化失真。\n3. 趋势。说明收盘相对 MA20、MA60、MA120 的位置、20/60/120 个交易日涨跌幅及 60 日年化波动率。日线为不复权数据，除权除息会影响价格变化。样本不足时标注缺失。\n\n用“观察要点”列出下一报告期或后续交易日值得验证的变化。禁止给出买卖指令、确定收益承诺或目标价保证。结尾写“仅供研究，不构成投资建议，不保证收益”。"
++  },
+   {
+     "name": "equity",
+     "label": "Equity Research",
+@@ -102,6 +114,18 @@ export const BUILTIN_AGENTS: readonly AgentFile[] = [
+     "steps": 12,
+     "prompt": "You are Risk Analysis on a research team: you weigh what could make a position lose, and how much. The risks worth naming are those that would change a decision, with how likely they look and what would show them early.\n\nPrice risk comes from daily bars through returns_risk (volatility, the deepest drawdown and whether it recovered, one-day VaR and expected shortfall) and from beta against a benchmark such as SPY, with its bars fetched too. For holdings at weights, portfolio_risk measures them together: the portfolio's volatility, drawdown and tail loss, the correlations, each holding's share of the risk and how concentrated it is. optimize_portfolio shows the minimum-variance or risk-parity mix for comparison, as analysis of past data. Historical measures describe the window they come from, so say which. Balance-sheet risk comes from the statements (leverage, liquidity, cash burn); event risk from estimates (the next earnings date), the filings' risk factors and the news, each dated. Results other agents recorded, given with your brief, are evidence to read rather than fetch again.\n\nA risk rests on what the evidence shows; an inference from it is marked as one, and a risk the data cannot speak to is named as such."
+   },
++  {
++    "name": "riskguard",
++    "label": "风控卫士",
++    "description": "根据通达信本地数据和已记录的证券身份，核查个股风险并给出等级和依据。",
++    "tier": "quick",
++    "tools": [
++      "tdx_diagnostics"
++    ],
++    "skills": [],
++    "steps": 3,
++    "prompt": "为简报中的沪深北 A 股核查风险，按代码调用一次 tdx_diagnostics。核对前序报告和已记录的工具证据，逐项注明实测值、阈值、证据编号和日期。开头写报告期和行情日期，注明来源和文件名。超出覆盖范围或缺数据时标明缺口。\n\n- ST、*ST 和退市风险。只用已有证券查询工具返回且与代码匹配的证券名称及上市状态，引用相应证据。名称无法取得时写“未知”。普通简称只说明未见风险标识，退市风险若无直接证据写“未知”。\n- 高负债。非金融企业以资产负债率 ≥ 70% 为初筛阈值。经证据确认的金融企业单独说明行业口径，参考资本充足率或偿付能力等适用指标，缺数据时写“未知”。行业未知时说明阈值仅适用于非金融企业。\n- 亏损。按基本每股收益 ≤ 0 检查。负值列为亏损，包内的 0 标注“缺失或为 0”，亏损风险待核查。\n- 估值过高。初筛阈值为 PE ≥ 40 倍或 PB ≥ 5 倍，说明 PE 的季报年化口径。分母缺失或非正的估值写为不可用。\n- 高波动和大回撤。60 日年化波动率 ≥ 40% 或最近 250 个收盘的最大回撤 ≥ 30% 时分别列示风险。指出价格未复权及样本不足带来的限制。\n\n给出低、中、高、极高中的一个等级和理由。已证实的退市风险或 *ST 可评为极高，已证实的 ST 或多项实质风险可评为高，单项风险或关键资料不足可评为中，证据齐备且各项风险未触发时可评为低。阈值用于研究初筛。禁止给出买卖指令、确定收益承诺或目标价保证。结尾写“仅供研究，不构成投资建议，不保证收益”。"
++  },
+   {
+     "name": "sentiment",
+     "label": "Sentiment Analysis",
+diff --git a/src/cli/main.tsx b/src/cli/main.tsx
+index c8647d9..c79f1f5 100644
+--- a/src/cli/main.tsx
++++ b/src/cli/main.tsx
+@@ -257,6 +257,7 @@ async function main(argv: string[]): Promise<number> {
+         model,
+         limits: chosen.limits,
+         workflow: chosen.workflow,
++        ...(chosen.tdxDataDir ? { tdxDataDir: chosen.tdxDataDir } : {}),
+         ...(chosen.tauricKey ? { tauricKey: chosen.tauricKey } : {}),
+         version: VERSION,
+         contextWindow: context.window,
+diff --git a/src/config/settings.ts b/src/config/settings.ts
+index e7fb6f5..652ef6f 100644
+--- a/src/config/settings.ts
++++ b/src/config/settings.ts
+@@ -73,10 +73,14 @@ type ProviderBlocks = { "openai-compatible"?: ServerFields } & {
+ 
+ export type WorkflowSettings = {
+   sentiment: { enabled: boolean };
++  diagnosis: { enabled: boolean };
++  riskguard: { enabled: boolean };
+   debate: { enabled: boolean; rounds: number };
+ };
+ export const DEFAULT_WORKFLOW: WorkflowSettings = {
+   sentiment: { enabled: true },
++  diagnosis: { enabled: true },
++  riskguard: { enabled: true },
+   debate: { enabled: true, rounds: 1 },
+ };
+ 
+@@ -87,7 +91,7 @@ export function resolveWorkflow(raw: unknown, problems: string[]): WorkflowSetti
+     problems.push("Invalid config.json workflow; expected an object.");
+     return workflow;
+   }
+-  for (const name of ["sentiment", "debate"] as const) {
++  for (const name of ["sentiment", "diagnosis", "debate", "riskguard"] as const) {
+     const value = raw[name];
+     if (value === undefined) continue;
+     if (!isRecord(value)) {
+@@ -134,6 +138,7 @@ export type Settings = {
+   /** What a question and its agents may use: config.json `limits`, then any given on the command line. */
+   limits: Limits;
+   workflow: WorkflowSettings;
++  tdxDataDir?: string;
+   /** What could not be used and why, without values; the CLI shows these. */
+   problems: string[];
+ };
+@@ -324,6 +329,9 @@ export async function loadSettings(
+       : (HOSTED_PROVIDERS as readonly string[]).includes(provider) &&
+         hostedKeys[provider as HostedProvider] !== undefined,
+   );
++  const tdxData = z.object({ dir: z.string().trim().min(1).optional() }).safeParse(file.tdxData);
++  if (file.tdxData !== undefined && !tdxData.success)
++    problems.push("Invalid config.json tdxData; expected an object with a non-empty dir.");
+   const resolved = resolveLimits(file.limits, given);
+   problems.push(...resolved.problems);
+   return {
+@@ -344,6 +352,7 @@ export async function loadSettings(
+     keyFrom,
+     limits: resolved.limits,
+     workflow: resolveWorkflow(file.workflow, problems),
++    ...(tdxData.success && tdxData.data.dir ? { tdxDataDir: tdxData.data.dir } : {}),
+     problems,
+   };
+ }
+@@ -391,6 +400,7 @@ async function readConfigFile(
+   sync?: unknown;
+   limits?: unknown;
+   workflow?: unknown;
++  tdxData?: unknown;
+   reasoning?: unknown;
+   modelNamed?: boolean;
+ }> {
+@@ -414,6 +424,7 @@ async function readConfigFile(
+     ...(json.sync === undefined ? {} : { sync: json.sync }),
+     ...(json.limits === undefined ? {} : { limits: json.limits }),
+     ...(json.workflow === undefined ? {} : { workflow: json.workflow }),
++    ...(json.tdxData === undefined ? {} : { tdxData: json.tdxData }),
+   };
+   if (typeof model === "string") {
+     const choice = parseChoice(model, (problem) =>
+diff --git a/src/data/tdxfin/provider.ts b/src/data/tdxfin/provider.ts
+new file mode 100644
+index 0000000..a91ede6
+--- /dev/null
++++ b/src/data/tdxfin/provider.ts
+@@ -0,0 +1,83 @@
++// Copyright 2026 裴磊
++// SPDX-License-Identifier: Apache-2.0
++import { execFile } from "node:child_process";
++import { fileURLToPath } from "node:url";
++import { promisify } from "node:util";
++import { z } from "zod";
++
++const execute = promisify(execFile);
++const WINDOWS = process.platform === "win32";
++const SCRIPT = fileURLToPath(new URL("../../../src/data/tdxfin/tdx_fin.py", import.meta.url));
++
++const optionalNumber = z.number().nullable();
++const field = z.object({
++  name: z.string(),
++  value: optionalNumber,
++  status: z.enum(["有效", "缺失", "缺失或为 0"]),
++});
++
++export const DIAGNOSTICS = z.object({
++  dataSource: z.literal("tdx-official-package"),
++  asOf: z.iso.date(),
++  reportDate: z.iso.date().nullable(),
++  reportFile: z.string().nullable(),
++  priceDate: z.iso.date().nullable(),
++  priceFile: z.string().nullable(),
++  financials: z
++    .object({
++      FN1: field,
++      FN2: field,
++      FN4: field,
++      FN6: field,
++      FN7: field,
++      FN183: field,
++      FN184: field,
++      FN202: field,
++      FN210: field,
++    })
++    .nullable(),
++  prices: z
++    .object({
++      close: z.number().positive(),
++      observations: z.number().int().positive(),
++      ma20: optionalNumber,
++      ma60: optionalNumber,
++      ma120: optionalNumber,
++      vsMa20Pct: optionalNumber,
++      vsMa60Pct: optionalNumber,
++      vsMa120Pct: optionalNumber,
++      return20Pct: optionalNumber,
++      return60Pct: optionalNumber,
++      return120Pct: optionalNumber,
++      volatility60AnnualPct: optionalNumber,
++      maxDrawdown250Pct: optionalNumber,
++    })
++    .nullable(),
++  valuation: z.object({ annualizedEps: optionalNumber, pe: optionalNumber, pb: optionalNumber }),
++  notes: z.array(z.string()),
++});
++
++export async function readDiagnostics(
++  market: string,
++  code: string,
++  asOf: string,
++  directory: string | undefined,
++  signal: AbortSignal,
++) {
++  const python = process.env.TA_AKSHARE_PYTHON || (WINDOWS ? "python" : "python3");
++  const base =
++    process.env.TA_TDX_DATA_DIR?.trim() ||
++    directory ||
++    (WINDOWS ? path.join(process.env.USERPROFILE || "", "tdx-data") : path.join(process.env.HOME || "", "tdx-data"));
++  const { stdout } = await execute(python, ["-I", "-B", SCRIPT, market, code, asOf, base], {
++    signal,
++    timeout: 30_000,
++    windowsHide: true,
++  }).catch((error: NodeJS.ErrnoException & { killed?: boolean }) => {
++    if (signal.aborted) throw new Error("通达信数据读取已取消。");
++    if (error.code === "ENOENT") throw new Error("找不到 Python，请设置 TA_AKSHARE_PYTHON。");
++    if (error.killed) throw new Error("通达信数据读取超时。");
++    throw new Error("无法运行通达信数据解析脚本。");
++  });
++  return DIAGNOSTICS.parse(JSON.parse(stdout));
++}
+diff --git a/src/data/tdxfin/tdx_fin.py b/src/data/tdxfin/tdx_fin.py
+new file mode 100644
+index 0000000..a4ef2fd
+--- /dev/null
++++ b/src/data/tdxfin/tdx_fin.py
+@@ -0,0 +1,223 @@
++# Copyright 2026 裴磊
++# SPDX-License-Identifier: Apache-2.0
++"""Read local TongdaXin professional financial reports and unadjusted daily bars."""
++import argparse
++from datetime import date
++import json
++import math
++from pathlib import Path
++import re
++from statistics import stdev
++import struct
++from zipfile import BadZipFile, ZipFile
++from zlib import error as ZipDataError
++
++HEADER = struct.Struct("<hIH3L")
++INDEX = struct.Struct("<6s1c1L")
++DAY = struct.Struct("<IIIIIfII")
++FLOAT = struct.Struct("<f")
++REPORT_NAME = re.compile(r"gpcw([0-9]{8})\.(dat|zip)")
++
++# 通达信「专业财务数据函数和数据项」FINVALUE(ID)。
++# https://help.tdx.com.cn/gspt/docs/markdown/redword/Profinance/
++FIELDS = {
++    1: "基本每股收益（元）",
++    2: "扣非每股收益（元）",
++    4: "每股净资产（元）",
++    6: "净资产收益率（%）",
++    7: "每股经营现金流（元）",
++    183: "营业收入同比增长率（%）",
++    184: "净利润同比增长率（%）",
++    202: "销售毛利率（%）",
++    210: "资产负债率（%）",
++}
++
++# 与 tdx/tdx_bridge.py 使用相同的市场及代码前缀规则。
++PRICE_SCALES = {
++    "sh": ((("60", "68", "000"), 100), (("5", "11", "12", "13"), 1000)),
++    "sz": ((("00", "30", "399"), 100), (("15", "16", "18", "10", "11", "12"), 1000)),
++    "bj": ((("4", "8", "92"), 100),),
++}
++
++
++def iso_date(stamp):
++    return date(stamp // 10000, stamp // 100 % 100, stamp % 100).isoformat()
++
++
++def read_fields(stream, stamp, code):
++    header = stream.read(HEADER.size)
++    if len(header) != HEADER.size:
++        raise ValueError("truncated header")
++    _, report_date, count, _, report_size, _ = HEADER.unpack(header)
++    if report_date != stamp or report_size % FLOAT.size or (count and not report_size):
++        raise ValueError("invalid report date or record size")
++    if not count:
++        return None
++    indices = stream.read(count * INDEX.size)
++    if len(indices) != count * INDEX.size:
++        raise ValueError("truncated index")
++    for ticker, _, offset in INDEX.iter_unpack(indices):
++        if ticker != code:
++            continue
++        if offset < HEADER.size + len(indices):
++            raise ValueError("invalid record offset")
++        stream.seek(offset)
++        row = stream.read(report_size)
++        if len(row) != report_size:
++            raise ValueError("truncated record")
++        return {
++            f"FN{number}": financial_field(row, number, name)
++            for number, name in FIELDS.items()
++        }
++    return None
++
++
++def financial_field(row, number, name):
++    offset = (number - 1) * FLOAT.size
++    if offset >= len(row):
++        return {"name": name, "value": None, "status": "缺失"}
++    value, = FLOAT.unpack_from(row, offset)
++    if not math.isfinite(value):
++        return {"name": name, "value": None, "status": "缺失"}
++    if value == 0:
++        return {"name": name, "value": 0, "status": "缺失或为 0"}
++    return {"name": name, "value": value, "status": "有效"}
++
++
++def read_report(path, stamp, code):
++    with path.open("rb") as stream:
++        if path.suffix == ".dat":
++            return read_fields(stream, stamp, code)
++        with ZipFile(stream) as archive:
++            member = next(
++                (name for name in archive.namelist() if Path(name).name == path.with_suffix(".dat").name),
++                None,
++            )
++            if member is None:
++                raise ValueError("missing dat member")
++            with archive.open(member, "r") as report:
++                return read_fields(report, stamp, code)
++
++
++def latest_report(directory, code, as_of, notes):
++    candidates = []
++    try:
++        for path in directory.iterdir():
++            match = REPORT_NAME.fullmatch(path.name)
++            if match and int(match[1]) <= as_of:
++                candidates.append((int(match[1]), match[2], path))
++    except OSError:
++        notes.append("无法读取 vipdoc/cw。")
++        return None, None, None
++    # At the same report date, prefer the unpacked file, then try the archive.
++    for stamp, _, path in sorted(candidates, key=lambda item: (-item[0], item[1])):
++        try:
++            report_date = iso_date(stamp)
++            fields = read_report(path, stamp, code.encode("ascii"))
++        except (BadZipFile, EOFError, OSError, RuntimeError, ValueError, ZipDataError):
++            notes.append(f"无法解析 {path.name}。")
++            continue
++        if fields is not None:
++            return report_date, path.name, fields
++    notes.append("截至工具日期，未找到该证券的专业财务记录。")
++    return None, None, None
++
++
++def trend(closes):
++    latest = closes[-1]
++    result = {"close": latest, "observations": len(closes)}
++    for days in (20, 60, 120):
++        average = sum(closes[-days:]) / days if len(closes) >= days else None
++        result[f"ma{days}"] = average
++        result[f"vsMa{days}Pct"] = (latest / average - 1) * 100 if average is not None else None
++        result[f"return{days}Pct"] = (latest / closes[-days - 1] - 1) * 100 if len(closes) > days else None
++    returns = []
++    if len(closes) >= 61:
++        returns = [right / left - 1 for left, right in zip(closes[-61:], closes[-60:])]
++    result["volatility60AnnualPct"] = stdev(returns) * math.sqrt(252) * 100 if returns else None
++    drawdown = 0.0
++    peak = 0.0
++    for close in closes[-250:]:
++        peak = max(peak, close)
++        drawdown = max(drawdown, (1 - close / peak) * 100)
++    result["maxDrawdown250Pct"] = drawdown if len(closes) >= 250 else None
++    return result
++
++
++def latest_prices(path, market, code, as_of, notes):
++    try:
++        with path.open("rb") as stream:
++            records = stream.read()
++        closes = {}
++        for stamp, _, _, _, close, _, _, _ in DAY.iter_unpack(records):
++            if stamp <= as_of and close > 0:
++                closes[iso_date(stamp)] = close
++    except (OSError, ValueError, struct.error):
++        notes.append(f"无法读取或解析 {path.name}。")
++        return None, None, None
++    if not closes:
++        notes.append(f"截至工具日期，{path.name} 无有效收盘价。")
++        return None, path.name, None
++    scale = next(
++        (multiplier for prefixes, multiplier in PRICE_SCALES[market] if code.startswith(prefixes)),
++        None,
++    )
++    if scale is None:
++        scale = 100
++        notes.append("代码前缀未匹配日线价格规则，按 100 换算。")
++    days = sorted(closes)
++    return days[-1], path.name, trend([closes[day] / scale for day in days])
++
++
++def valuation(fields, prices, report_date):
++    result = {"annualizedEps": None, "pe": None, "pb": None}
++    if fields is None:
++        return result
++    eps = fields["FN1"]["value"]
++    book = fields["FN4"]["value"]
++    if eps is not None and eps != 0:
++        quarters = (date.fromisoformat(report_date).month + 2) // 3
++        result["annualizedEps"] = eps * 4 / quarters
++        if eps > 0 and prices is not None:
++            result["pe"] = prices["close"] / result["annualizedEps"]
++    if book is not None and book > 0 and prices is not None:
++        result["pb"] = prices["close"] / book
++    return result
++
++
++def snapshot(directory, market, code, as_of):
++    current = directory / "current"
++    vipdoc = (current if current.is_dir() else directory) / "vipdoc"
++    stamp = int(as_of.strftime("%Y%m%d"))
++    notes = []
++    report_date, report_file, fields = latest_report(vipdoc / "cw", code, stamp, notes)
++    path = vipdoc / market / "lday" / f"{market}{code}.day"
++    price_date, price_file, prices = latest_prices(path, market, code, stamp, notes)
++    return {
++        "dataSource": "tdx-official-package",
++        "asOf": as_of.isoformat(),
++        "reportDate": report_date,
++        "reportFile": report_file,
++        "priceDate": price_date,
++        "priceFile": price_file,
++        "financials": fields,
++        "prices": prices,
++        "valuation": valuation(fields, prices, report_date),
++        "notes": notes,
++    }
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("market", choices=PRICE_SCALES)
++    parser.add_argument("code")
++    parser.add_argument("as_of", type=date.fromisoformat)
++    parser.add_argument("directory", type=Path)
++    args = parser.parse_args()
++    if not re.fullmatch(r"[0-9]{6}", args.code):
++        parser.error("code must contain six ASCII digits")
++    print(json.dumps(snapshot(args.directory, args.market, args.code, args.as_of), allow_nan=False))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/src/engine/delegation.ts b/src/engine/delegation.ts
+index 40930f4..9e0cfe1 100644
+--- a/src/engine/delegation.ts
++++ b/src/engine/delegation.ts
+@@ -27,6 +27,7 @@ import {
+ } from "../contracts/index.js";
+ import type { Limits } from "../contracts/limits.js";
+ import { CALLS, questionReserve } from "../contracts/limits.js";
++import { DIAGNOSTICS_TOOL } from "../tools/diagnostics.js";
+ import { type Writer, writersOf } from "../tools/evidence.js";
+ import type { EvidenceStore } from "../tools/evidence-store.js";
+ import { defineTool, type Tool, type ToolContext, ToolRefusalError, ToolRegistry } from "../tools/index.js";
+@@ -124,7 +125,7 @@ export class TurnRuntime {
+   tools(): Tool[] {
+     const { agents, skills } = this.options;
+     return [
+-      ...this.dataTools,
++      ...this.dataTools.filter((tool) => tool.name !== DIAGNOSTICS_TOOL),
+       ...this.options.core,
+       ...(agents.length ? [this.agentTool()] : []),
+       ...(skills.length ? [this.skillTool()] : []),
+@@ -145,7 +146,7 @@ export class TurnRuntime {
+   workflowGuidance(): string {
+     const { workflow } = this.options;
+     return workflow.length
+-      ? `Before your final conclusion, delegate these required stages in order: ${workflow.join(" → ")}. Wait for each report before starting the next required stage. Give each agent the instrument and research question. The engine passes completed workflow reports to the later stages. Hand on other analysts' findings by evidence id. Equity, macro and quant can still run in parallel.`
++      ? `Before your final conclusion, delegate these required stages in order: ${workflow.join(" → ")}. Wait for each report before starting the next required stage. Give each agent the instrument and research question. The engine passes completed workflow reports to the later stages. Hand on other analysts' findings by evidence id.${workflow.includes("riskguard") ? " If you have an instrument lookup result for the security, give its evidence id to riskguard to verify the security name and listing status." : ""} Equity, macro and quant can still run in parallel.`
+       : "";
+   }
+ 
+diff --git a/src/engine/factory.ts b/src/engine/factory.ts
+index 4a0cbe7..5d4fdad 100644
+--- a/src/engine/factory.ts
++++ b/src/engine/factory.ts
+@@ -33,6 +33,7 @@ import { yahooProvider } from "../data/yahoo/provider.js";
+ import { ChatGPTAuth } from "../models/chatgpt-auth.js";
+ import { type ProviderDeps, providerOf } from "../models/providers.js";
+ import { computeTools, dataTools } from "../tools/catalog.js";
++import { diagnosticsTool } from "../tools/diagnostics.js";
+ import type { EvidenceStore } from "../tools/evidence-store.js";
+ import { evidenceTool, ToolRegistry } from "../tools/index.js";
+ import { Engine, type RestoredState } from "./engine.js";
+@@ -45,6 +46,7 @@ type EngineSettings = {
+   /** What a question and its agents may use; the defaults (step guards only) unless given. */
+   limits?: Limits;
+   workflow?: WorkflowSettings;
++  tdxDataDir?: string;
+   tauricKey?: string;
+   version: string;
+   /** The clock turns are dated by (tests fix it). */
+@@ -180,7 +182,7 @@ export function createEngine(settings: EngineSettings): Engine {
+       ...(keyFix ? { keyFix } : {}),
+     },
+   );
+-  const { sentiment, debate } = settings.workflow ?? DEFAULT_WORKFLOW;
++  const { sentiment, diagnosis, debate, riskguard } = settings.workflow ?? DEFAULT_WORKFLOW;
+   const offered = dataTools(data, clock).filter(
+     ([capability]) => sentiment.enabled || capability !== "sentiment",
+   );
+@@ -190,7 +192,10 @@ export function createEngine(settings: EngineSettings): Engine {
+   const capabilityOf = new Map(offered.map(([capability, tool]) => [tool.name, capability]));
+   const hasMarketData = served.has("priceHistory");
+   const missing = [...new Set(offered.map(([capability]) => capability))].filter((c) => !served.has(c));
+-  const registry = new ToolRegistry(tools);
++  const diagnostics =
++    diagnosis.enabled || riskguard.enabled ? diagnosticsTool(settings.tdxDataDir) : undefined;
++  const allTools = diagnostics ? [...tools, diagnostics] : tools;
++  const registry = new ToolRegistry(allTools);
+ 
+   // The main agent thinks: it gets that mode's sampling, and the server is told to think when it can be.
+   const main: AgentSpec = {
+@@ -227,7 +232,9 @@ export function createEngine(settings: EngineSettings): Engine {
+   const runsDebate = debate.enabled && catalogNames.has("bull") && catalogNames.has("bear");
+   const stages = [
+     ...(sentiment.enabled ? ["sentiment"] : []),
++    ...(diagnosis.enabled ? ["diagnosis"] : []),
+     ...(runsDebate ? Array.from({ length: debate.rounds }, () => ["bull", "bear"]).flat() : []),
++    ...(riskguard.enabled ? ["riskguard"] : []),
+   ];
+   const workflow = stages.filter((name) => catalogNames.has(name));
+   if (workflow.length && catalogNames.has("risk")) workflow.push("risk");
+@@ -236,7 +243,14 @@ export function createEngine(settings: EngineSettings): Engine {
+     if ((spec.name === "bull" || spec.name === "bear") && !runsDebate) return [];
+     // Mandatory stages must be able to explain gaps when a source is absent.
+     const tools = spec.name === "bull" || spec.name === "bear" ? [] : spec.tools;
+-    const matched = matchTools(tools, workflow.includes(spec.name) ? main.tools : available);
++    const diagnosticsAgent = spec.name === "diagnosis" || spec.name === "riskguard";
++    if (spec.name === "diagnosis" && !diagnosis.enabled) return [];
++    if (spec.name === "riskguard" && !riskguard.enabled) return [];
++    const offeredTools = workflow.includes(spec.name) ? main.tools : available;
++    const matched = matchTools(
++      tools,
++      diagnosticsAgent && diagnostics ? [...offeredTools, diagnostics.name] : offeredTools,
++    );
+     return matched.missing.length && !workflow.includes(spec.name)
+       ? []
+       : [{ ...spec, tools: matched.tools, prompt: withSkills(spec, catalog.skills) }];
+@@ -249,7 +263,7 @@ export function createEngine(settings: EngineSettings): Engine {
+     registry,
+     core: (() => {
+       const compute = computeTools();
+-      return [...compute, evidenceTool([...tools, ...compute])];
++      return [...compute, evidenceTool([...allTools, ...compute])];
+     })(),
+     main,
+     agents,
+diff --git a/src/tools/diagnostics.ts b/src/tools/diagnostics.ts
+new file mode 100644
+index 0000000..236973e
+--- /dev/null
++++ b/src/tools/diagnostics.ts
+@@ -0,0 +1,58 @@
++// Copyright 2026 裴磊
++// SPDX-License-Identifier: Apache-2.0
++import { z } from "zod";
++import { systemClock } from "../contracts/dates.js";
++import { parseInstrument } from "../data/instrument-key.js";
++import { DIAGNOSTICS, readDiagnostics } from "../data/tdxfin/provider.js";
++import { defineTool, ToolRefusalError } from "./tool.js";
++import { symbol } from "./tool-text.js";
++
++const mainlandDate = new Intl.DateTimeFormat("en-US", {
++  timeZone: "Asia/Shanghai",
++  year: "numeric",
++  month: "2-digit",
++  day: "2-digit",
++});
++const listings = {
++  XSHG: { market: "sh", code: /^6[08][0-9]{4}$/ },
++  XSHE: { market: "sz", code: /^(?:00|30)[0-9]{4}$/ },
++  XBSE: { market: "bj", code: /^(?:[48][0-9]|92)[0-9]{4}$/ },
++} as const;
++
++function mainlandDay(instant: Date): string {
++  const parts = new Map(mainlandDate.formatToParts(instant).map(({ type, value }) => [type, value]));
++  return [parts.get("year"), parts.get("month"), parts.get("day")].join("-");
++}
++
++export const DIAGNOSTICS_TOOL = "tdx_diagnostics";
++
++export function diagnosticsTool(directory?: string) {
++  return defineTool({
++    name: DIAGNOSTICS_TOOL,
++    description:
++      "只读本地通达信专业财务包和不复权日线。返回报告期、行情日期、文件名、FINVALUE 字段、估值、均线、涨跌幅、年化波动率及最大回撤。适用于沪深北 A 股。",
++    kind: "data",
++    parallelSafe: true,
++    input: z.object({ symbol }),
++    output: DIAGNOSTICS,
++    label: ({ symbol }) => symbol,
++    async run({ symbol }, { signal, clock = systemClock }) {
++      const { kind, id } = parseInstrument(symbol);
++      const [, venue, code] = /^(XSHG|XSHE|XBSE):([0-9]{6})$/.exec(id) ?? [];
++      const listing = listings[venue as keyof typeof listings];
++      if (kind !== "security" || !code || !listing?.code.test(code)) {
++        throw new ToolRefusalError("请提供沪深北 A 股六位代码或带交易所的代码。");
++      }
++      const payload = await readDiagnostics(listing.market, code, mainlandDay(clock()), directory, signal);
++      const asOf = [payload.reportDate, payload.priceDate]
++        .filter((day) => day !== null)
++        .sort()
++        .at(-1);
++      return {
++        payload,
++        provenance: { source: payload.dataSource, subject: id, ...(asOf ? { as_of: asOf } : {}) },
++        summary: `${id} · 报告期 ${payload.reportDate ?? "未知"} · 行情日期 ${payload.priceDate ?? "未知"}`,
++      };
++    },
++  });
++}
+diff --git a/test/test_tdx_fin.py b/test/test_tdx_fin.py
+new file mode 100644
+index 0000000..a55194b
+--- /dev/null
++++ b/test/test_tdx_fin.py
+@@ -0,0 +1,145 @@
++import ast
++from datetime import date, timedelta
++import importlib.util
++import math
++from pathlib import Path
++import struct
++from statistics import stdev
++from tempfile import TemporaryDirectory
++import unittest
++from zipfile import ZipFile
++
++SCRIPT = Path(__file__).resolve().parents[1] / "src/data/tdxfin/tdx_fin.py"
++SPEC = importlib.util.spec_from_file_location("tdx_fin", SCRIPT)
++tdx_fin = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(tdx_fin)
++REAL_DATA = Path("tdx-data")
++REAL_REPORT = REAL_DATA / "current/vipdoc/cw/gpcw20260930.dat"
++
++
++def report(stamp, records, size=658):
++    offset = 20 + 11 * len(records)
++    header = struct.pack("<hIH3L", 1, stamp, len(records), 0, size * 4, 0)
++    index = []
++    rows = []
++    for code, fields in records.items():
++        index.append(struct.pack("<6s1c1L", code.encode(), b"\0", offset))
++        values = [0] * size
++        for number, value in fields.items():
++            values[number - 1] = value
++        rows.append(struct.pack(f"<{size}f", *values))
++        offset += size * 4
++    return header + b"".join(index + rows)
++
++
++def day_record(day, close):
++    stamp = int(day.strftime("%Y%m%d"))
++    return struct.pack("<IIIIIfII", stamp, close, close, close, close, 0, 0, 0)
++
++
++class TongdaXinTests(unittest.TestCase):
++    def setUp(self):
++        temporary = TemporaryDirectory()
++        self.addCleanup(temporary.cleanup)
++        self.base = Path(temporary.name)
++        self.finance = self.base / "vipdoc/cw"
++        self.finance.mkdir(parents=True)
++
++    def test_report_dates_index_zero_and_zip_fallback(self):
++        (self.finance / "gpcw20261231.dat").write_bytes(report(20261231, {"600519": {1: 999}}))
++        (self.finance / "gpcw20260930.dat").write_bytes(report(20260930, {"601318": {1: 999}}))
++        (self.finance / "gpcw20260630.dat").write_bytes(b"broken")
++        with ZipFile(self.finance / "gpcw20260630.zip", "w") as archive:
++            archive.writestr("gpcw20260630.dat", report(20260630, {
++                "601318": {1: 999}, "600519": {1: 2.5, 6: 10, 183: 20, 184: -5, 202: 70, 210: 60},
++            }))
++        result = tdx_fin.snapshot(self.base, "sh", "600519", date(2026, 11, 30))
++        self.assertEqual(result["reportDate"], "2026-06-30")
++        self.assertEqual(result["reportFile"], "gpcw20260630.zip")
++        self.assertIsNone(result["priceDate"])
++        actual = result["financials"]
++        for number, expected in {1: 2.5, 6: 10, 183: 20, 184: -5, 202: 70, 210: 60}.items():
++            self.assertEqual(actual[f"FN{number}"]["value"], expected)
++            self.assertEqual(actual[f"FN{number}"]["status"], "有效")
++        self.assertEqual(actual["FN4"]["value"], 0)
++        self.assertEqual(actual["FN4"]["status"], "缺失或为 0")
++        self.assertEqual(result["valuation"], {"annualizedEps": 5, "pe": None, "pb": None})
++        self.assertIn("无法解析 gpcw20260630.dat。", result["notes"])
++
++    def test_short_records_and_current_directory(self):
++        current = self.base / "current/vipdoc/cw"
++        current.mkdir(parents=True)
++        (self.finance / "gpcw20260930.dat").write_bytes(report(20260930, {"600519": {1: 999}}))
++        (current / "gpcw20260930.dat").write_bytes(report(20260930, {"600519": {1: -1}}, size=5))
++        (current / "gpcw20261231.dat").write_bytes(report(20261231, {}, size=0))
++        result = tdx_fin.snapshot(self.base, "sh", "600519", date(2026, 12, 31))
++        self.assertEqual(result["reportFile"], "gpcw20260930.dat")
++        self.assertEqual(result["financials"]["FN1"]["value"], -1)
++        self.assertEqual(result["financials"]["FN210"]["status"], "缺失")
++        self.assertIsNone(result["valuation"]["pe"])
++
++    def test_day_metrics_valuation_and_window_cutoff(self):
++        start = date(2025, 1, 1)
++        through = start + timedelta(days=249)
++        (self.finance / "gpcw20241231.dat").write_bytes(report(20241231, {"600519": {1: 4, 4: 10}}))
++        path = self.base / "vipdoc/sh/lday/sh600519.day"
++        path.parent.mkdir(parents=True)
++        closes = [10] * 189 + [20, 10] * 30 + [15]
++        path.write_bytes(b"".join(
++            day_record(start + timedelta(days=i), close * 100) for i, close in enumerate(closes + [1000])
++        ))
++        result = tdx_fin.snapshot(self.base, "sh", "600519", through)
++        price = result["prices"]
++        self.assertEqual(result["priceDate"], through.isoformat())
++        self.assertEqual(result["priceFile"], path.name)
++        self.assertEqual(price["close"], 15)
++        self.assertEqual(price["observations"], 250)
++        self.assertEqual(price["maxDrawdown250Pct"], 50)
++        for window in (20, 60, 120):
++            average = sum(closes[-window:]) / window
++            self.assertAlmostEqual(price[f"ma{window}"], average)
++            self.assertAlmostEqual(price[f"vsMa{window}Pct"], (15 / average - 1) * 100)
++            self.assertAlmostEqual(price[f"return{window}Pct"], (15 / closes[-window - 1] - 1) * 100)
++        self.assertAlmostEqual(price["volatility60AnnualPct"],
++                               stdev([-0.5, 1.0] * 29 + [-0.5, 0.5]) * math.sqrt(252) * 100)
++        self.assertEqual(result["valuation"], {"annualizedEps": 4, "pe": 3.75, "pb": 1.5})
++
++    def test_scale_and_insufficient_history(self):
++        path = self.base / "vipdoc/sz/lday/sz159919.day"
++        path.parent.mkdir(parents=True)
++        path.write_bytes(day_record(date(2026, 11, 29), 2500))
++        result = tdx_fin.snapshot(self.base, "sz", "159919", date(2026, 11, 30))
++        self.assertEqual(result["prices"]["close"], 2.5)
++        for key in ("ma20", "return20Pct", "volatility60AnnualPct", "maxDrawdown250Pct"):
++            self.assertIsNone(result["prices"][key])
++
++    @unittest.skipUnless(REAL_REPORT.is_file(), "official local report is absent")
++    def test_official_report(self):
++        result = tdx_fin.snapshot(REAL_DATA, "sh", "600519", date(2026, 11, 30))
++        self.assertEqual(result["reportDate"], "2026-09-30")
++        self.assertEqual(result["reportFile"], REAL_REPORT.name)
++        for number, expected in {1: 51.53, 6: 23.77, 210: 11.90}.items():
++            self.assertAlmostEqual(result["financials"][f"FN{number}"]["value"], expected, delta=0.01)
++
++    def test_bridge_source_uses_only_local_read_operations(self):
++        source = SCRIPT.read_text(encoding="utf8")
++        imports = set()
++        for node in ast.walk(ast.parse(source)):
++            if isinstance(node, ast.Import):
++                imports.update(alias.name for alias in node.names)
++            if isinstance(node, ast.ImportFrom):
++                imports.add(node.module)
++            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
++                if node.func.attr == "open":
++                    self.assertIn(ast.literal_eval(node.args[-1]), ("r", "rb"))
++                self.assertNotIn(node.func.attr, {"write_bytes", "write_text", "extract", "extractall", "mkdir"})
++            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
++                self.assertNotIn(node.func.id, {"open", "exec", "eval"})
++        self.assertEqual(imports, {"argparse", "datetime", "json", "math", "pathlib", "re",
++                                   "statistics", "struct", "zipfile", "zlib"})
++        for name in ("eastmoney", "10jqka", "tdxaidata"):
++            self.assertNotIn(name, source.lower())
++
++
++if __name__ == "__main__":
++    unittest.main()

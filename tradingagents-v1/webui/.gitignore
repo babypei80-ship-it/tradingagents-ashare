@@ -1,0 +1,5 @@
+# Keep the Windows puller visible under the repository-wide tools/ ignore rule.
+!/tools/
+/tools/*
+!/tools/cloud-pull/
+/tools/cloud-pull/config.json

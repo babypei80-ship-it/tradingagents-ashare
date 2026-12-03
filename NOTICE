@@ -1,0 +1,25 @@
+TradingAgents CN Preview
+=======================
+
+Copyright 2026 裴磊
+
+本预览中的原创网页界面、选股、通达信只读桥、策略与工具代码，以及应用于上游 TradingAgents 的本地补丁中新增的文件，由裴磊编写，以 Apache License 2.0 授权。完整许可证见本目录 LICENSE。
+
+本预览目录中的部分代码改写或补丁自 Tauric Research 的 TradingAgents 项目：
+https://github.com/TauricResearch/TradingAgents
+该上游项目以 Apache License 2.0 授权。上游原有文件中的著作权声明仍属于其原作者（包括 Tauric Research），本预览未予更改。
+
+qlib（如使用）请直接从 https://github.com/microsoft/qlib 获取，本预览不包含其源码。本预览也不包含 TradingAgents 上游完整仓库，请按 README 自行克隆并打补丁。
+
+第三方组件
+----------
+
+- TradingView Lightweight Charts 5.3.0：以 Apache License 2.0 授权，Copyright 2023 TradingView, Inc.。来源与许可文件见 tradingagents-v1/webui/public/vendor/lightweight-charts/（项目页 https://www.tradingview.com/lightweight-charts/，代码仓库 https://github.com/tradingview/lightweight-charts）。页面中保留了 TradingView 的版权致谢。
+
+- Press Start 2P：以 SIL Open Font License 1.1 授权，Copyright 2012 The Press Start 2P Project Authors。来源为 https://github.com/google/fonts，许可文件见 tradingagents-v1/webui/public/vendor/fonts/press-start-2p/OFL.txt。
+
+- Fusion Pixel Font 12px proportional zh_hans（2026.11.10）：以 SIL Open Font License 1.1 授权，Copyright (c) 2022, TakWolf。来源为 https://github.com/TakWolf/fusion-pixel-font，许可文件见 tradingagents-v1/webui/public/vendor/fonts/fusion-pixel/OFL.txt。其组件许可放在同目录 LICENSES/ 中，包括 Ark Pixel Font（SIL Open Font License 1.1，Copyright (c) 2021, TakWolf）、Galmuri（SIL Open Font License 1.1，Copyright (c) 2019–2025 Lee Minseo）以及 Cubic 11 等（见 LICENSES/cubic-11 中的原文，含免费使用、复制与再分发的声明及 SIL Open Font License 1.1 文本）。
+
+- AKShare：本预览将 akshare 列为运行时依赖（requirements.txt 中为 1.20.70），不包含其源码。已安装的 1.20.70 发行元数据标明该软件以 MIT License 授权，Copyright (c) 2019-2026 AKFamily。项目主页：https://github.com/akfamily/akshare。使用者须自行安装并遵守其许可证。
+
+- TdxAiData：本预览仅包含只读适配层 strategy/tdxaidata_client.py，不包含官方 SDK、原生库、配置或凭证。TdxAiData 为第三方组件，本预览不对其许可证作声明；使用者须自行获取官方软件与授权，并通过环境变量（如 TDX_AI_DATA_LIB、TDX_AI_DATA_LIB_DIR、TDX_AIDATA_INI、TDX_AIDATA_KEY）指向本机副本。

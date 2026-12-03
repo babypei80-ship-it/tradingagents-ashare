@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>样式二 · 对话式分析 · TradingAgents 本地界面示例</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1440px;height:900px;overflow:hidden;background:#fff;color:#0d0d0d;
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;font-size:14px;line-height:1.55}
+  .mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}
+  .app{display:flex;height:900px}
+  .side{width:260px;background:#171717;color:#ececec;display:flex;flex-direction:column;flex-shrink:0}
+  .side-top{padding:16px 14px 10px;display:flex;align-items:center;gap:8px}
+  .logo{width:28px;height:28px;border-radius:8px;background:#10a37f;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:14px}
+  .side-top strong{font-size:13px;display:block}
+  .side-top span{font-size:11px;color:#a1a1aa;font-weight:400}
+  .newbtn{margin:4px 12px 12px;height:36px;border:1px solid #3f3f46;background:transparent;color:#ececec;border-radius:8px;font-family:inherit;font-size:13px}
+  .side h2{font-size:11px;color:#a1a1aa;letter-spacing:.08em;padding:4px 16px 6px;font-weight:600}
+  .hist{list-style:none;flex:1;padding:0 8px}
+  .hist li{padding:9px 10px;border-radius:8px;margin-bottom:2px;font-size:13px}
+  .hist li.active{background:#2a2a2a}
+  .hist .n{display:flex;justify-content:space-between;align-items:center}
+  .hist .s{color:#a1a1aa;font-size:11px;margin-top:2px}
+  .chip{font-size:10px;color:#fbbf24;background:#fbbf2418;padding:1px 6px;border-radius:6px}
+  .side-foot{padding:12px 16px;border-top:1px solid #2a2a2a;font-size:11px;color:#a1a1aa;line-height:1.5}
+  .main{flex:1;display:flex;flex-direction:column;background:#fff;min-width:0}
+  .head{height:52px;border-bottom:1px solid #ececec;display:flex;align-items:center;padding:0 28px;gap:12px;flex-shrink:0}
+  .head b{font-size:14px}
+  .badge{font-size:11px;background:#fff7ed;color:#c2410c;border:1px solid #fed7aa;padding:2px 8px;border-radius:99px}
+  .head .meta{margin-left:auto;font-size:12px;color:#737373}
+  .thread{flex:1;overflow:hidden;padding:12px 0 0;display:flex;flex-direction:column;gap:0}
+  .msg{width:780px;max-width:100%;margin:0 auto 14px;padding:0 24px;display:flex;gap:12px}
+  .av{width:30px;height:30px;border-radius:8px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff}
+  .av-user{background:#0d0d0d}
+  .av-sys{background:#f59e0b;color:#1c1917}
+  .av-mkt{background:#2563eb}
+  .av-fun{background:#0f766e}
+  .av-news{background:#7c3aed}
+  .av-sent{background:#db2777}
+  .av-deb{background:#ea580c}
+  .av-rsk{background:#b45309}
+  .av-trd{background:#10a37f}
+  .bubble{flex:1;min-width:0}
+  .who{font-size:12px;color:#737373;margin-bottom:2px}
+  .who b{color:#0d0d0d;font-weight:600;margin-right:6px}
+  .bubble p{color:#1f1f1f}
+  .fee-card{background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:10px 12px;font-size:13px;color:#78350f}
+  .fee-card strong{color:#166534}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+  .mini{background:#f7f7f8;border:1px solid #ececec;border-radius:10px;padding:8px 10px;font-size:13px}
+  .mini h4{font-size:12px;margin-bottom:2px}
+  .mini.bull h4{color:#15803d}.mini.bear h4{color:#b91c1c}
+  .final{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:14px;padding:12px 14px}
+  .final h3{font-size:11px;color:#166534;letter-spacing:.08em;margin-bottom:2px}
+  .final .v{font-size:18px;font-weight:700;color:#14532d;margin-bottom:4px}
+  .final p{font-size:13px;color:#1f1f1f}
+  .final .r{margin-top:6px;font-size:12px;color:#57534e;display:flex;gap:16px;flex-wrap:wrap}
+  .pill{background:#ffedd5;color:#9a3412;border-radius:99px;padding:1px 8px;font-weight:600}
+  .composer{border-top:1px solid #ececec;padding:12px 24px 16px;flex-shrink:0;background:#fff}
+  .box{width:780px;max-width:100%;margin:0 auto;border:1px solid #e5e5e5;border-radius:16px;padding:10px 12px;box-shadow:0 2px 8px #0000000d;display:flex;align-items:center;gap:8px}
+  .box input,.box select{border:0;outline:0;font-family:inherit;font-size:14px;background:transparent}
+  .box input{flex:1;min-width:0}
+  .box select{border:1px solid #e5e5e5;border-radius:8px;padding:6px 8px;background:#fafafa}
+  .go{background:#10a37f;color:#fff;border:0;border-radius:10px;height:36px;padding:0 14px;font-weight:700;font-family:inherit;font-size:13px}
+  .hint{width:780px;max-width:100%;margin:8px auto 0;font-size:11px;color:#a3a3a3;text-align:center}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="side-top">
+      <div class="logo">T</div>
+      <div><strong>TradingAgents</strong><span>本地对话分析 · 不下单</span></div>
+    </div>
+    <button class="newbtn">＋ 新建分析</button>
+    <h2>历史记录</h2>
+    <ul class="hist">
+      <li class="active"><div class="n">贵州茅台 600519 <span class="chip">示例</span></div><div class="s">今天 21:08 · deepseek-v4-pro · 审慎持有</div></li>
+      <li><div class="n">五粮液 000858</div><div class="s">今天 14:22 · deepseek-flash · 观望</div></li>
+      <li><div class="n">宁德时代 300750</div><div class="s">11-28 16:05 · deepseek-v4-pro · 审慎持有</div></li>
+      <li><div class="n">腾讯控股 00700</div><div class="s">11-27 10:40 · 港股二期示例</div></li>
+      <li><div class="n">中国平安 601318</div><div class="s">11-26 19:11 · deepseek-flash · 观望</div></li>
+    </ul>
+    <div class="side-foot">记录只保存在本机。对话式界面把每位分析师的过程按消息展开。本页为样式示例。</div>
+  </aside>
+  <div class="main">
+    <div class="head">
+      <b>600519 贵州茅台</b>
+      <span class="badge">示例数据 · 非实时行情</span>
+      <div class="meta mono">数据日期 2026-11-29　不构成投资建议</div>
+    </div>
+    <div class="thread">
+      <div class="msg">
+        <div class="av av-user">我</div>
+        <div class="bubble">
+          <div class="who"><b>你</b><span>今天 21:06</span></div>
+          <p>分析贵州茅台，模型用 deepseek-v4-pro。</p>
+        </div>
+      </div>
+      <div class="msg">
+        <div class="av av-sys">费</div>
+        <div class="bubble">
+          <div class="who"><b>费用确认</b><span>开始分析前须确认</span></div>
+          <div class="fee-card">即将调用 <b>deepseek-v4-pro</b>，可能产生模型费用。本次已确认。本页为界面示例，未真实计费、未连接实盘。</div>
+        </div>
+      </div>
+      <div class="msg">
+        <div class="av av-mkt">市</div>
+        <div class="bubble">
+          <div class="who"><b>市场分析师</b><span>已完成</span></div>
+          <p>近 20 日呈高位震荡，均线粘合，成交量较前期萎缩。示例价 1,468.00，日内 +1.20%。关键支撑 1,420，阻力 1,520。不建议追涨。</p>
+        </div>
+      </div>
+      <div class="msg">
+        <div class="av av-fun">基</div>
+        <div class="bubble">
+          <div class="who"><b>基本面分析师</b><span>已完成</span></div>
+          <p>盈利能力仍强，但增速放缓。示例 PE 22.4，PB 8.1，ROE 33.1%，分红率约 52%。估值不便宜，安全垫主要来自分红与现金流。</p>
+        </div>
+      </div>
+      <div class="msg">
+        <div class="av av-news">闻</div>
+        <div class="bubble" style="margin-right:12px">
+          <div class="who"><b>新闻分析师</b> · <b style="color:#0d0d0d">情绪分析师</b><span>已完成</span></div>
+          <p>近期 6 条示例新闻以渠道动销与分红预期为主，中性偏正面，未见重大负面公告。资金情绪中性偏好，讨论热度回落，示例情绪分 0.62（0–1）。</p>
+        </div>
+      </div>
+      <div class="msg">
+        <div class="av av-deb">辩</div>
+        <div class="bubble">
+          <div class="who"><b>多空辩论</b><span>裁判已给出倾向</span></div>
+          <div class="grid2">
+            <div class="mini bull"><h4>多方</h4>品牌与现金流护城河仍在，高分红提供安全垫。</div>
+            <div class="mini bear"><h4>空方</h4>估值不便宜，消费复苏斜率不确定，增长中枢下移。</div>
+          </div>
+          <p style="margin-top:6px;font-size:13px">裁判：双方有据，倾向谨慎，不追高。</p>
+        </div>
+      </div>
+      <div class="msg">
+        <div class="av av-trd">结</div>
+        <div class="bubble">
+          <div class="who"><b>交易员</b> · 风控已复核　<span>模拟结论</span></div>
+          <div class="final">
+            <h3>最终结论 · 仅供研究与模拟盘</h3>
+            <div class="v">审慎持有 / 观望，不宜追涨</div>
+            <p>综合各分析师与辩论，当前更适合持有或观望，而不是加仓追涨。页面不提供下单功能。</p>
+            <div class="r">风控等级 <span class="pill">中</span><span>主要风险：估值波动、消费数据不及预期</span><span class="mono">数据日期 2026-11-29</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="composer">
+      <div class="box">
+        <input type="text" value="输入股票代码或中文名，例如 600519 或 贵州茅台" readonly>
+        <select>
+          <option>deepseek-flash</option>
+          <option selected>deepseek-v4-pro</option>
+        </select>
+        <button class="go">开始分析</button>
+      </div>
+      <div class="hint">点击开始分析后会先弹出费用确认。研究与模拟盘示例，不承诺收益，不涉及实盘与资金账户。</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

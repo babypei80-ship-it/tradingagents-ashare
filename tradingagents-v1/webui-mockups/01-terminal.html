@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>样式一 · 深色行情终端 · TradingAgents 本地界面示例</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1440px;height:900px;overflow:hidden;background:#07090d;color:#d8dee9;
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;font-size:13px;line-height:1.4}
+  .mono{font-family:ui-monospace,"Cascadia Mono",Consolas,"Sarasa Mono SC",monospace}
+  .app{display:flex;flex-direction:column;height:900px}
+  .topbar{height:36px;background:#0c1016;border-bottom:1px solid #1c2430;display:flex;align-items:center;padding:0 14px;gap:16px;flex-shrink:0}
+  .brand{color:#e6b84d;font-weight:700;letter-spacing:.04em;font-size:13px}
+  .brand span{color:#7a8494;font-weight:400;margin-left:8px;font-size:12px}
+  .ticker{display:flex;align-items:center;gap:10px;margin-left:8px}
+  .ticker .code{font-weight:700;color:#f0f3f8}
+  .ticker .px{color:#3dd68c;font-size:16px;font-weight:700}
+  .ticker .chg{color:#3dd68c;background:#3dd68c18;padding:1px 6px;border-radius:2px;font-size:12px}
+  .badge{font-size:11px;border:1px solid #e6b84d55;color:#e6b84d;padding:1px 6px;border-radius:2px;letter-spacing:.02em}
+  .meta{margin-left:auto;color:#7a8494;font-size:12px;display:flex;gap:14px;align-items:center}
+  .warn{color:#f0c674}
+  .body{display:flex;flex:1;min-height:0}
+  .side{width:228px;background:#0c1016;border-right:1px solid #1c2430;display:flex;flex-direction:column}
+  .side h2{font-size:11px;color:#7a8494;letter-spacing:.12em;padding:12px 14px 8px;font-weight:600}
+  .hist{list-style:none;flex:1}
+  .hist li{padding:9px 14px;border-left:2px solid transparent;cursor:default;border-bottom:1px solid #141a22}
+  .hist li.active{background:#151b24;border-left-color:#e6b84d}
+  .hist .n{color:#e8edf4;font-weight:600;display:flex;justify-content:space-between}
+  .hist .s{color:#7a8494;font-size:11px;margin-top:2px;display:flex;justify-content:space-between}
+  .hist .hold{color:#e6b84d}.hist .wait{color:#7a8494}.hist .tag{color:#58a6ff}
+  .side-foot{padding:10px 14px;border-top:1px solid #1c2430;color:#5b6573;font-size:11px;line-height:1.5}
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .toolbar{height:52px;display:flex;align-items:center;gap:8px;padding:0 14px;background:#10151c;border-bottom:1px solid #1c2430;flex-shrink:0}
+  .toolbar label{color:#7a8494;font-size:12px;margin-right:2px}
+  .toolbar input,.toolbar select{background:#0a0d12;border:1px solid #2a3340;color:#e8edf4;height:30px;padding:0 10px;border-radius:3px;font-size:13px;font-family:inherit}
+  .toolbar input{width:220px}
+  .toolbar select{width:180px}
+  .btn{height:30px;padding:0 14px;background:#e6b84d;color:#16120a;border:0;border-radius:3px;font-weight:700;font-size:13px;font-family:inherit;cursor:default}
+  .btn-ghost{background:transparent;color:#7a8494;border:1px solid #2a3340}
+  .fee{margin-left:8px;font-size:12px;color:#9aa3b2;background:#151b24;border:1px solid #2a3340;padding:4px 8px;border-radius:3px}
+  .fee b{color:#3dd68c;font-weight:600}
+  .content{flex:1;display:grid;grid-template-columns:1.15fr .85fr;grid-template-rows:1fr 118px;gap:8px;padding:8px;min-height:0}
+  .content>.panel:first-child{grid-row:1}
+  .panel{background:#10151c;border:1px solid #1c2430;border-radius:4px;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+  .ph{height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;border-bottom:1px solid #1c2430;color:#9aa3b2;font-size:12px;flex-shrink:0}
+  .ph b{color:#e8edf4;font-weight:600}
+  .chart{padding:6px 8px 8px;flex:1;min-height:0}
+  .quotes{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:8px 10px 10px;border-top:1px solid #1c2430}
+  .quotes div{background:#0a0d12;padding:6px 8px;border-radius:3px}
+  .quotes .k{color:#7a8494;font-size:11px}.quotes .v{font-weight:700;margin-top:1px}
+  .agents{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:8px;grid-row:1}
+  .agents .panel:last-child{grid-column:span 2}
+  .alist{padding:8px 10px;overflow:hidden;font-size:12px;color:#c5cdd8}
+  .agent-row{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid #161c24}
+  .agent-row:last-child{border-bottom:0}
+  .dot{width:7px;height:7px;border-radius:50%;background:#3dd68c;margin-top:5px;flex-shrink:0}
+  .an{color:#e8edf4;font-weight:600;font-size:12px}
+  .debate{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 10px;flex:1}
+  .bull,.bear{background:#0a0d12;border-radius:3px;padding:8px;font-size:12px}
+  .bull h3{color:#3dd68c;font-size:12px;margin-bottom:4px}
+  .bear h3{color:#f85149;font-size:12px;margin-bottom:4px}
+  .judge{padding:0 10px 8px;font-size:12px;color:#c5cdd8}
+  .judge b{color:#e6b84d}
+  .conclusion{grid-column:1 / -1;display:flex;flex-direction:row;align-items:stretch}
+  .c-main{flex:1;padding:10px 14px;display:flex;flex-direction:column;justify-content:center;gap:4px}
+  .c-main h3{font-size:11px;color:#7a8494;letter-spacing:.1em}
+  .verdict{font-size:20px;font-weight:700;color:#e6b84d}
+  .c-main p{color:#c5cdd8;font-size:12px;max-width:860px}
+  .c-side{width:320px;border-left:1px solid #1c2430;padding:10px 14px;display:flex;flex-direction:column;justify-content:center;gap:6px;font-size:12px;color:#9aa3b2}
+  .risk{display:flex;gap:8px;align-items:center}
+  .pill{background:#e6b84d22;color:#e6b84d;border:1px solid #e6b84d44;padding:1px 8px;border-radius:10px;font-weight:600}
+  .note{color:#8b7355;font-size:11px}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="brand">TradingAgents 本地分析 <span>仅研究与模拟盘 · 不下单</span></div>
+    <div class="ticker mono">
+      <span class="code">600519 贵州茅台</span>
+      <span class="px">1,468.00</span>
+      <span class="chg">+17.40 +1.20%</span>
+    </div>
+    <span class="badge">示例数据</span>
+    <div class="meta mono">
+      <span>数据日期 2026-11-29</span>
+      <span class="warn">不构成投资建议</span>
+    </div>
+  </div>
+  <div class="body">
+    <aside class="side">
+      <h2>历史记录</h2>
+      <ul class="hist">
+        <li class="active">
+          <div class="n">600519 贵州茅台 <span class="hold">审慎持有</span></div>
+          <div class="s"><span>今天 21:08</span><span>deepseek-v4-pro</span></div>
+        </li>
+        <li>
+          <div class="n">000858 五粮液 <span class="wait">观望</span></div>
+          <div class="s"><span>今天 14:22</span><span>deepseek-flash</span></div>
+        </li>
+        <li>
+          <div class="n">300750 宁德时代 <span class="hold">审慎持有</span></div>
+          <div class="s"><span>11-28 16:05</span><span>deepseek-v4-pro</span></div>
+        </li>
+        <li>
+          <div class="n">00700 腾讯控股 <span class="tag">港股·二期</span></div>
+          <div class="s"><span>11-27 10:40</span><span>deepseek-flash</span></div>
+        </li>
+        <li>
+          <div class="n">601318 中国平安 <span class="wait">观望</span></div>
+          <div class="s"><span>11-26 19:11</span><span>deepseek-flash</span></div>
+        </li>
+      </ul>
+      <div class="side-foot">记录仅保存在本机。点击一条可回看当时的分析过程与结论（示例）。</div>
+    </aside>
+    <div class="main">
+      <div class="toolbar">
+        <label>标的</label>
+        <input type="text" value="600519 贵州茅台" readonly>
+        <label>模型</label>
+        <select>
+          <option>deepseek-flash</option>
+          <option selected>deepseek-v4-pro</option>
+        </select>
+        <button class="btn">开始分析</button>
+        <span class="fee">费用确认：已确认调用 <b>deepseek-v4-pro</b> · 本页未真实计费</span>
+        <button class="btn btn-ghost" style="margin-left:auto">导出报告</button>
+      </div>
+      <div class="content">
+        <section class="panel">
+          <div class="ph"><b>市场走势</b><span class="mono">近 20 个交易日 · 示例行情</span></div>
+          <div class="chart">
+<svg viewBox="0 0 640 260" width="100%" height="100%" preserveAspectRatio="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3dd68c" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#3dd68c" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#1e2530" stroke-width="1">
+    <line x1="0" y1="40" x2="640" y2="40"/>
+    <line x1="0" y1="90" x2="640" y2="90"/>
+    <line x1="0" y1="140" x2="640" y2="140"/>
+    <line x1="0" y1="190" x2="640" y2="190"/>
+    <line x1="0" y1="240" x2="640" y2="240"/>
+  </g>
+  <text x="8" y="36" fill="#4b5568" font-size="10" font-family="ui-monospace,Consolas,monospace">1520</text>
+  <text x="8" y="86" fill="#4b5568" font-size="10" font-family="ui-monospace,Consolas,monospace">1490</text>
+  <text x="8" y="136" fill="#4b5568" font-size="10" font-family="ui-monospace,Consolas,monospace">1468</text>
+  <text x="8" y="186" fill="#4b5568" font-size="10" font-family="ui-monospace,Consolas,monospace">1440</text>
+  <text x="8" y="236" fill="#4b5568" font-size="10" font-family="ui-monospace,Consolas,monospace">1420</text>
+  <!-- simplified candles: x, wick high/low, body open/close; 示例 -->
+  <g stroke-width="1">
+    <g stroke="#f85149" fill="#f85149"><line x1="50" y1="70" x2="50" y2="160"/><rect x="45" y="90" width="10" height="50"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="78" y1="95" x2="78" y2="175"/><rect x="73" y="120" width="10" height="35"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="106" y1="80" x2="106" y2="155"/><rect x="101" y="100" width="10" height="40"/></g>
+    <g stroke="#f85149" fill="#f85149"><line x1="134" y1="60" x2="134" y2="140"/><rect x="129" y="70" width="10" height="50"/></g>
+    <g stroke="#f85149" fill="#f85149"><line x1="162" y1="85" x2="162" y2="170"/><rect x="157" y="110" width="10" height="42"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="190" y1="100" x2="190" y2="185"/><rect x="185" y="130" width="10" height="38"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="218" y1="88" x2="218" y2="165"/><rect x="213" y="105" width="10" height="42"/></g>
+    <g stroke="#f85149" fill="#f85149"><line x1="246" y1="70" x2="246" y2="150"/><rect x="241" y="85" width="10" height="45"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="274" y1="95" x2="274" y2="175"/><rect x="269" y="125" width="10" height="32"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="302" y1="78" x2="302" y2="155"/><rect x="297" y="98" width="10" height="40"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="330" y1="60" x2="330" y2="140"/><rect x="325" y="75" width="10" height="48"/></g>
+    <g stroke="#f85149" fill="#f85149"><line x1="358" y1="55" x2="358" y2="130"/><rect x="353" y="68" width="10" height="42"/></g>
+    <g stroke="#f85149" fill="#f85149"><line x1="386" y1="75" x2="386" y2="160"/><rect x="381" y="95" width="10" height="48"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="414" y1="90" x2="414" y2="175"/><rect x="409" y="115" width="10" height="40"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="442" y1="70" x2="442" y2="150"/><rect x="437" y="88" width="10" height="45"/></g>
+    <g stroke="#f85149" fill="#f85149"><line x1="470" y1="62" x2="470" y2="145"/><rect x="465" y="78" width="10" height="48"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="498" y1="85" x2="498" y2="165"/><rect x="493" y="110" width="10" height="38"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="526" y1="72" x2="526" y2="150"/><rect x="521" y="95" width="10" height="40"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="554" y1="68" x2="554" y2="140"/><rect x="549" y="85" width="10" height="38"/></g>
+    <g stroke="#3dd68c" fill="#3dd68c"><line x1="582" y1="78" x2="582" y2="145"/><rect x="577" y="100" width="10" height="28"/></g>
+    <g stroke="#e6b84d" fill="none"><line x1="610" y1="50" x2="610" y2="155" stroke-dasharray="3 3"/><rect x="605" y="108" width="10" height="22" fill="#3dd68c" stroke="#3dd68c"/></g>
+  </g>
+  <polyline fill="url(#area)" stroke="none" points="50,120 78,145 106,120 134,95 162,132 190,148 218,125 246,108 274,140 302,118 330,98 358,90 386,118 414,135 442,110 470,102 498,128 526,115 554,104 582,114 610,119 610,260 50,260"/>
+  <line x1="0" y1="119" x2="640" y2="119" stroke="#e6b84d" stroke-width="1" stroke-dasharray="4 3" opacity="0.7"/>
+</svg>
+</div>
+          <div class="quotes mono">
+            <div><div class="k">开盘（示例）</div><div class="v">1,450.60</div></div>
+            <div><div class="k">最高 / 最低</div><div class="v">1,476.00 / 1,442.00</div></div>
+            <div><div class="k">成交额（示例）</div><div class="v">48.6 亿</div></div>
+            <div><div class="k">支撑 / 阻力</div><div class="v" style="color:#e6b84d">1,420 / 1,520</div></div>
+          </div>
+        </section>
+        <div class="agents">
+          <section class="panel">
+            <div class="ph"><b>分析师过程</b><span>已全部完成</span></div>
+            <div class="alist">
+              <div class="agent-row"><span class="dot"></span><div><div class="an">市场分析师</div>高位震荡，均线粘合，量能较前期萎缩。不追涨。</div></div>
+              <div class="agent-row"><span class="dot"></span><div><div class="an">基本面分析师</div>盈利能力仍强，增速放缓。示例 PE 22.4，ROE 33.1%，分红率约 52%。</div></div>
+              <div class="agent-row"><span class="dot"></span><div><div class="an">新闻分析师</div>6 条示例新闻，以渠道动销与分红预期为主，中性偏正面，无重大负面公告。</div></div>
+              <div class="agent-row"><span class="dot"></span><div><div class="an">情绪分析师</div>资金情绪中性偏好，讨论热度回落。示例情绪分 0.62（0–1）。</div></div>
+            </div>
+          </section>
+          <section class="panel" style="align-items:center;justify-content:center;padding:8px 0">
+            <div class="ph" style="width:100%"><b>情绪与估值</b><span>示例指标</span></div>
+            <div style="display:flex;align-items:center;gap:16px;padding:12px 16px;width:100%">
+              
+<svg viewBox="0 0 80 80" width="72" height="72" aria-hidden="true">
+  <circle cx="40" cy="40" r="28" fill="none" stroke="#1e2530" stroke-width="8"/>
+  <circle cx="40" cy="40" r="28" fill="none" stroke="#3dd68c" stroke-width="8"
+    stroke-dasharray="110 176" stroke-dashoffset="44" stroke-linecap="butt"
+    transform="rotate(-90 40 40)"/>
+  <text x="40" y="44" text-anchor="middle" fill="#d8dee9" font-size="13" font-family="ui-monospace,Consolas,monospace">0.62</text>
+</svg>
+
+              <div style="font-size:12px;color:#c5cdd8;line-height:1.6">
+                <div>情绪分 <b style="color:#3dd68c">0.62</b> · 中性偏好</div>
+                <div class="mono">PE 22.4　PB 8.1　ROE 33.1%</div>
+                <div style="color:#7a8494">以上均为示例数值，非实时行情。</div>
+              </div>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="ph"><b>多空辩论</b><span>裁判已给出倾向</span></div>
+            <div class="debate">
+              <div class="bull"><h3>多方</h3>品牌与现金流护城河仍在，高分红提供安全垫，渠道动销边际改善。</div>
+              <div class="bear"><h3>空方</h3>估值不便宜，消费复苏斜率不确定，增长中枢下移，高位波动加大。</div>
+            </div>
+            <div class="judge"><b>裁判：</b>双方有据，倾向谨慎，不追高。</div>
+          </section>
+        </div>
+        <section class="panel conclusion">
+          <div class="c-main">
+            <h3>交易员 · 模拟结论</h3>
+            <div class="verdict">审慎持有 / 观望，不宜追涨</div>
+            <p>综合市场、基本面、新闻、情绪与辩论，当前更适合持有或观望，而不是加仓追涨。本结论仅用于研究与模拟盘，不构成投资建议，页面不提供下单功能。</p>
+          </div>
+          <div class="c-side">
+            <div class="risk">风控等级 <span class="pill">中</span></div>
+            <div>主要风险：估值波动、消费数据不及预期、单标的权重过高。</div>
+            <div>数据日期：<span class="mono">2026-11-29</span>　模型：deepseek-v4-pro</div>
+            <div class="note">风险提示：研究与模拟盘示例，不承诺收益，不涉及实盘与资金账户。</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

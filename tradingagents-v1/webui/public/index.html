@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cyber">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>赛博蜘蛛交易员</title>
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/spider.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="spider-header">
+    <div class="spider-brand">
+      <div class="spider-avatar-wrap" aria-label="装饰">
+        <div class="spider-avatar" aria-hidden="true"></div>
+        <small>装饰</small>
+      </div>
+      <div><div class="spider-wordmark">SPIDER TRADER</div><h1>赛博蜘蛛交易员</h1></div>
+    </div>
+    <div class="spider-scan"><div><b>SCAN</b><small>装饰</small></div><div class="spider-scan-track" aria-hidden="true"></div></div>
+    <div class="spider-clock"><small>北京时间</small><time id="spider-clock">--:--:--</time></div>
+  </header>
+  <div class="topbar spider-navigation">
+    <nav class="page-nav" aria-label="页面切换">
+      <button id="show-dashboard" type="button" aria-controls="dashboard-page" aria-pressed="true">指挥台</button>
+      <button id="show-lday" type="button" aria-controls="lday-page" aria-pressed="false">日 K 线</button>
+      <button id="show-backtests" type="button" aria-controls="backtests-page" aria-pressed="false">回测</button>
+      <button id="show-paper" type="button" aria-controls="paper-page" aria-pressed="false">模拟盘</button>
+      <button id="show-workflow" type="button" aria-controls="workflow-page" aria-pressed="false">研究工作流</button>
+      <button id="show-screener" type="button" aria-controls="screener-page" aria-pressed="false">市场选股</button>
+      <button id="show-heatmap" type="button" aria-controls="heatmap-page" aria-pressed="false">大盘热图</button>
+      <button id="show-watchlist" type="button" aria-controls="watchlist-panel" aria-pressed="false">自选</button>
+      <button id="show-batch" type="button" aria-controls="watchlist-panel" aria-pressed="false">批量分析</button>
+      <a href="/debug.html">调试</a>
+    </nav>
+    <div class="top-actions">
+      <span class="disclaimer">只读研究</span>
+      <span id="spider-quote-badge" class="spider-quote-badge" role="status">行情未加载</span>
+      <button id="spider-motion" type="button" aria-pressed="true">动效 开</button>
+      <button id="theme" type="button">切换太空蓝金</button>
+    </div>
+  </div>
+  <main class="spider-page" id="dashboard-page" aria-label="指挥台">
+    <p id="spider-status" role="status">正在读取本地数据…</p>
+    <section class="spider-panel" aria-labelledby="trade-plan-title">
+      <header class="spider-panel-head">
+        <div><h2 id="trade-plan-title">选股与买入计划</h2><p id="trade-plan-meta" role="status">正在读取选股计划…</p></div>
+        <button id="spider-refresh" type="button">刷新本地数据</button>
+      </header>
+      <p id="trade-plan-notice" class="spider-chart-status"></p>
+      <p id="trade-exposure" class="spider-chart-status"></p>
+      <div id="trade-plan-limits" class="trade-details" hidden></div>
+      <div id="trade-plan-list"></div>
+      <details class="trade-details" id="trade-plan-rules" hidden>
+        <summary>评分与成交规则</summary><p id="trade-plan-method"></p>
+      </details>
+    </section>
+    <section class="spider-panel" aria-labelledby="trade-monitor-title">
+      <header class="spider-panel-head"><div><h2 id="trade-monitor-title">买卖点提醒</h2><p id="trade-monitor-meta" role="status">正在读取后台状态…</p></div></header>
+      <p id="trade-monitor-note" class="spider-chart-status"></p>
+      <p id="trade-portfolio" class="spider-chart-status"></p>
+      <ol id="trade-monitor-events" class="trade-events" aria-label="近期提醒"></ol>
+      <details id="trade-ledger" class="trade-details">
+        <summary>候选台账与开盘复盘</summary>
+        <label>计划有效日 <select id="trade-ledger-date"><option value="">最近归档</option></select></label>
+        <p id="trade-ledger-summary" role="status"></p>
+        <div id="trade-ledger-rows" class="spider-table" tabindex="0" aria-label="逐只候选及开盘对照"></div>
+        <h3>1、5、10 日模拟表现</h3>
+        <p id="trade-review-note"></p>
+        <div id="trade-review-rows" class="spider-table" tabindex="0" aria-label="正式与延长窗口比较"></div>
+      </details>
+      <details id="trade-observations" class="trade-details" hidden>
+        <summary id="trade-observation-count">模拟观察仓</summary>
+        <p>模拟观察沿用盘中或当日止损与目标，买入当日不可退出。收盘跌破当日 MA20 或持满 20 个交易日时，标记待次日开盘退出。待退出信号优先于次日止损和目标，开盘无法退出时顺延。模拟收益未计手续费和滑点。</p>
+        <div id="trade-observation-rows" class="spider-table" tabindex="0" aria-label="选股模拟观察仓"></div>
+      </details>
+      <details id="trade-holding-details" class="trade-details">
+        <summary id="trade-holding-count">查看持仓规则检查明细</summary>
+        <p>参考股数来自持仓方案。账户可卖数量未知，卖出前请核对实际可卖股数。</p>
+        <div id="trade-holding-rules" class="spider-table" tabindex="0" aria-label="各持仓规则的检查状态与日期"></div>
+      </details>
+    </section>
+    <section id="spider-intel" class="spider-intel" aria-label="情报面板"></section>
+    <section class="spider-panel spider-office" aria-labelledby="spider-map-title">
+      <header class="spider-panel-head"><div><h2 id="spider-map-title">组合拓扑</h2><p>线宽按方差风险贡献 · 底图与动效为装饰</p></div></header>
+      <div class="spider-map">
+        <svg id="spider-map" role="img" aria-label="组合与持仓和自选标的拓扑图" viewBox="0 0 880 372"></svg>
+      </div>
+    </section>
+    <section class="spider-panel spider-balance" aria-labelledby="spider-balance-title">
+      <header class="spider-panel-head">
+        <div><h2 id="spider-balance-title">BALANCE <span>组合市值</span></h2><p>按当前股数回放，非真实账户 · 持仓共有交易日 · 滚动为装饰</p></div>
+        <div class="spider-balance-amount"><strong id="spider-balance" class="num">—</strong><span> 元</span><small id="spider-balance-date" class="num"></small></div>
+      </header>
+      <div class="spider-chart spider-area" id="spider-balance-chart" aria-label="组合回放市值曲线"></div>
+    </section>
+    <div class="spider-dock">
+      <section class="spider-panel" aria-labelledby="spider-mini-title">
+        <header class="spider-panel-head"><div><h2 id="spider-mini-title">ANALYSIS <span>日线</span></h2><p class="spider-unadjusted">通达信本地日线 · 不复权</p></div>
+          <select id="spider-mini-symbol" aria-label="指挥台日线标的" disabled></select></header>
+        <p class="spider-chart-legend">▲ 历史买点 · ▼ 历史卖点 · <span class="ma5">MA5</span> <span class="ma10">MA10</span> <span class="ma20">MA20</span> <span class="ma60">MA60</span></p>
+        <p id="spider-mini-status" class="spider-chart-status" role="status"></p>
+        <div id="spider-mini-chart" class="spider-chart spider-mini-chart" aria-label="指挥台日线图"></div>
+      </section>
+      <section class="spider-panel" aria-labelledby="spider-terminal-title">
+        <header class="spider-panel-head"><div><h2 id="spider-terminal-title">TERMINAL <span>数据终端</span></h2><p>打字动效为装饰</p></div></header>
+        <ol id="spider-terminal" class="spider-terminal"></ol>
+      </section>
+    </div>
+    <section class="spider-panel" aria-labelledby="spider-holdings-title">
+      <header class="spider-panel-head"><div><h2 id="spider-holdings-title">持仓与止损</h2><p>市值及浮盈亏按本地收盘计</p></div><strong id="spider-total-pnl"></strong></header>
+      <div class="spider-table" id="spider-holdings" tabindex="0" aria-label="持仓与止损表"></div>
+    </section>
+    <section class="spider-panel" aria-labelledby="spider-watch-title">
+      <header class="spider-panel-head">
+        <div><h2 id="spider-watch-title">自选行情</h2></div>
+        <label>筛选 <input id="spider-watch-filter" type="search" placeholder="代码或名称"></label>
+      </header>
+      <div class="spider-table" id="spider-watch" tabindex="0" aria-label="自选行情表"></div>
+    </section>
+    <section class="spider-panel" aria-labelledby="spider-risk-title">
+      <header class="spider-panel-head"><div><h2 id="spider-risk-title">风险体检</h2><p id="spider-risk-date"></p></div></header>
+      <div class="spider-table" id="spider-risk-weights" tabindex="0" aria-label="单股风险与权重"></div>
+      <div class="spider-table" id="spider-risk" tabindex="0" aria-label="VaR 与 CVaR"></div>
+    </section>
+  </main>
+  <main class="spider-page" id="lday-page" aria-labelledby="spider-k-title" hidden>
+    <section class="spider-panel">
+      <header class="spider-panel-head"><div><h2 id="spider-k-title">日 K 线</h2><p id="spider-k-meta" class="spider-unadjusted">不复权</p><p id="spider-k-quote"></p></div>
+        <div class="spider-controls">
+          <span id="spider-k-radar" class="spider-radar-summary"></span>
+          <label>标的 <select id="spider-symbol" disabled></select></label>
+          <form id="spider-k-search" class="spider-controls">
+            <input id="spider-k-input" aria-label="证券代码" placeholder="如 000001.SH" maxlength="9" required>
+            <button type="submit">查看</button>
+          </form>
+          <label>日数 <select id="spider-days"><option>120</option><option selected>250</option><option>500</option><option>1000</option></select></label>
+          <label id="spider-marker-control">成交标记 <select id="spider-markers" disabled><option value="">关闭</option></select></label>
+        </div>
+      </header>
+      <div class="spider-controls spider-candle-controls">
+        <label><input type="checkbox" id="spider-ma200"> MA200</label>
+        <label><input type="checkbox" id="spider-boll"> BOLL</label>
+        <div class="spider-controls" role="group" aria-label="副图指标">
+          <button type="button" id="spider-macd" aria-pressed="true">MACD</button>
+          <button type="button" id="spider-kdj" aria-pressed="false">KDJ</button>
+          <button type="button" id="spider-rsi" aria-pressed="false">RSI</button>
+        </div>
+        <button type="button" id="spider-k-reset">重置视图</button>
+      </div>
+      <p id="spider-k-status" class="spider-chart-status" role="status"></p>
+      <div id="spider-k-chart" class="spider-chart spider-k-chart" tabindex="0" aria-label="日 K 线、成交量和副图指标"></div>
+    </section>
+    <section class="spider-panel" id="spider-k-alert-panel">
+      <header class="spider-panel-head"><div><h2>价位提醒</h2><p id="spider-k-basis">告警未加载</p></div></header>
+      <p id="spider-k-note" class="spider-chart-status"></p>
+      <div class="spider-table" id="spider-k-alerts" tabindex="0" aria-label="当前标的价位提醒"></div>
+    </section>
+  </main>
+  <main class="spider-page" id="backtests-page" aria-labelledby="spider-backtest-title" hidden>
+    <section class="spider-panel">
+      <header class="spider-panel-head"><div><h2 id="spider-backtest-title">历史回测</h2><p>strategy/results · 历史模拟结果</p></div>
+        <label>结果 <select id="spider-backtest" disabled></select></label></header>
+      <p id="spider-backtest-status" class="spider-chart-status" role="status"></p>
+      <div id="spider-backtest-warning" class="spider-data-error" role="alert"></div>
+      <div id="spider-backtest-chart" class="spider-chart spider-history-chart" aria-label="回测资金曲线"></div>
+    </section>
+    <section class="spider-panel"><header class="spider-panel-head"><h2>指标</h2></header>
+      <div class="spider-table" id="spider-backtest-metrics" tabindex="0" aria-label="回测指标"></div></section>
+    <section class="spider-panel"><header class="spider-panel-head"><h2>历史成交</h2></header>
+      <div class="spider-table" id="spider-backtest-trades" tabindex="0" aria-label="回测成交"></div></section>
+  </main>
+  <main class="spider-page" id="paper-page" aria-labelledby="spider-paper-title" hidden>
+    <section class="spider-panel">
+      <header class="spider-panel-head"><div><h2 id="spider-paper-title">模拟盘资金曲线</h2><p>paper/indicator_etf/nav.csv</p></div></header>
+      <p id="spider-paper-status" class="spider-chart-status" role="status"></p>
+      <div id="spider-paper-chart" class="spider-chart spider-history-chart" aria-label="模拟盘资金曲线"></div>
+      <div class="spider-table" id="spider-paper-nav" tabindex="0" aria-label="最新模拟盘净值"></div>
+    </section>
+    <section class="spider-panel"><header class="spider-panel-head"><h2>持仓</h2><p>positions.csv</p></header>
+      <div class="spider-table" id="spider-paper-positions" tabindex="0" aria-label="模拟持仓"></div></section>
+    <section class="spider-panel"><header class="spider-panel-head"><h2>模拟成交</h2><p>trades.csv</p></header>
+      <div class="spider-table" id="spider-paper-trades" tabindex="0" aria-label="模拟成交"></div></section>
+    <section class="spider-panel"><header class="spider-panel-head"><h2>最新报告</h2><p id="spider-paper-report-date"></p></header>
+      <pre id="spider-paper-report" class="spider-report"></pre></section>
+  </main>
+  <div class="layout" id="workflow-page" hidden>
+    <aside class="history" aria-label="自选股和历史记录">
+      <details id="watchlist-panel">
+        <summary>自选股</summary>
+        <div class="watchlist-tools">
+          <button id="watchlist-add" type="button" disabled>加入自选</button>
+          <button id="watchlist-import-tdx" type="button" disabled>从通达信导入</button>
+          <button id="watchlist-refresh" type="button">刷新行情</button>
+        </div>
+        <p id="watchlist-message" role="status"></p>
+        <ul id="watchlist-items" aria-label="自选股列表"></ul>
+        <button id="batch-start" class="primary" type="button" disabled>批量分析所选（0 只）</button>
+      </details>
+      <h2 id="history-title">历史记录</h2>
+      <ul id="jobs"></ul>
+      <p id="history-message">正在读取记录…</p>
+      <p class="history-foot">分析记录仅保存在本机。</p>
+    </aside>
+    <main class="main">
+      <div class="toolbar">
+    <div class="ticker" id="workflow-ticker">
+      <strong id="ticker">未选择标的</strong>
+      <strong id="latest"></strong>
+      <strong id="change" class="change"></strong>
+    </div>
+        <span id="workflow-quote-date">数据日期 <time id="quote-date">—</time></span>
+        <form id="analysis-form">
+          <label for="symbol">标的</label>
+          <div class="lookup">
+            <input id="symbol" placeholder="名称或代码，如 600519.SS" maxlength="32" autocomplete="off" aria-controls="matches">
+            <ul id="matches" aria-label="标的查询结果" hidden></ul>
+          </div>
+          <button id="lookup" type="button">查询</button>
+          <label for="model">模型</label>
+          <select id="model" aria-label="模型" disabled></select>
+          <button class="primary" id="start" type="submit" disabled>开始分析</button>
+        </form>
+        <span id="feedback" role="status"></span>
+      </div>
+      <section id="batch-panel" aria-labelledby="batch-title" hidden>
+        <div class="batch-header">
+          <h2 id="batch-title">批量分析</h2>
+          <p id="batch-progress" role="status"></p>
+          <button id="batch-cancel" type="button" hidden>取消批量</button>
+        </div>
+        <ul id="batch-items"></ul>
+      </section>
+      <div class="workspace">
+        <section class="canvas" aria-labelledby="flow-title">
+          <div class="flow-header">
+            <div>
+              <h2 id="flow-title">量化工作流</h2>
+              <p id="flow-context">等待发起分析</p>
+            </div>
+            <ul class="legend" aria-label="状态图例">
+              <li class="completed">已完成</li><li class="running">进行中</li><li class="waiting">等待</li>
+              <li class="unused">本次未调用</li><li class="failed">失败</li>
+            </ul>
+          </div>
+          <div class="flow-scroll">
+            <svg id="workflow" viewBox="0 0 1120 700" role="group" aria-label="工作流节点和连线"></svg>
+          </div>
+        </section>
+        <aside class="inspector" aria-labelledby="node-title">
+          <div class="inspector-header">
+            <div><div class="kicker">节点详情</div><h2 id="node-title">风控</h2></div>
+            <span id="node-state" class="status-pill"></span>
+          </div>
+          <div id="node-detail"></div>
+          <section id="other-section" class="ins-block" hidden>
+            <h3>其他智能体</h3>
+            <ul id="other-agents"></ul>
+          </section>
+        </aside>
+      </div>
+      <div class="dock">
+        <section class="card">
+          <div class="chart-heading">
+            <h2>近 60 个交易日 · 红涨绿跌</h2>
+            <span id="quote-source"></span>
+          </div>
+          <div class="chart-row">
+            <div class="chart-plot">
+              <svg id="chart" viewBox="0 0 300 84" role="img" aria-label="日线蜡烛图" hidden></svg>
+              <p id="quote-message" role="status">查询标的后显示日线行情。</p>
+            </div>
+            <div class="chart-price" id="chart-price" hidden>
+              <strong id="chart-close"></strong>
+              <span id="chart-change"></span>
+            </div>
+          </div>
+        </section>
+        <section class="card conclusion">
+          <h2>主智能体综合结论</h2>
+          <p id="result" tabindex="0">等待分析结果。</p>
+          <small>仅研究，不构成投资建议</small>
+        </section>
+        <section class="card stats">
+          <div><h2>模型用量</h2><ul id="usage"><li>—</li></ul></div>
+          <div><h2>任务耗时</h2><strong id="elapsed">—</strong></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <main class="screener-page" id="screener-page" hidden aria-labelledby="screener-title">
+    <header class="screener-heading">
+      <div>
+        <h2 id="screener-title">市场选股</h2>
+        <p class="screener-risk">仅供研究，不保证收益</p>
+      </div>
+      <button id="screener-refresh" type="button">刷新结果</button>
+    </header>
+    <p id="screener-message" role="status"></p>
+    <section id="screener-result" aria-label="选股结果" hidden>
+      <div class="screener-meta">
+        <dl>
+          <div><dt>数据日期</dt><dd><time id="screener-date"></time></dd></div>
+          <div><dt>生成时间（北京）</dt><dd><time id="screener-time"></time></dd></div>
+          <div><dt>因子权重</dt><dd id="screener-weights"></dd></div>
+          <div id="screener-coverage-row" hidden><dt>因子覆盖（有效 / 候选）</dt><dd id="screener-coverage"></dd></div>
+        </dl>
+        <div class="screener-controls">
+          <label for="screener-model">模型</label>
+          <select id="screener-model" disabled></select>
+          <button id="screener-start" class="primary" type="button" disabled>深入分析（0 只）</button>
+        </div>
+      </div>
+      <div class="screener-table" id="screener-table" role="region" aria-label="选股排名表" tabindex="0">
+        <table aria-label="选股排名">
+          <thead><tr id="screener-header"><th scope="col">选择</th></tr></thead>
+          <tbody id="screener-rows"></tbody>
+        </table>
+      </div>
+      <details id="screener-incomplete" hidden>
+        <summary id="screener-incomplete-title">数据不全</summary>
+        <div class="screener-table" role="region" aria-label="数据不全名单" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">代码 / 名称</th><th scope="col">部分分数</th><th scope="col">缺失因子</th><th scope="col">缺失子指标</th></tr></thead>
+            <tbody id="screener-incomplete-rows"></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <main class="heatmap-page" id="heatmap-page" hidden aria-labelledby="heatmap-title">
+    <header class="heatmap-heading">
+      <div>
+        <h2 id="heatmap-title">大盘热图</h2>
+        <p class="screener-risk">仅供研究，不保证收益</p>
+      </div>
+      <div class="heatmap-controls">
+        <label for="heatmap-view">视图</label>
+        <select id="heatmap-view">
+          <option value="industry" selected>通达信行业</option>
+          <option value="concept">概念</option>
+          <option value="region">地区</option>
+        </select>
+        <button id="heatmap-refresh" type="button">刷新</button>
+      </div>
+    </header>
+    <p id="heatmap-message" role="status"></p>
+    <dl class="heatmap-meta">
+      <div><dt>日线数据日期</dt><dd><time id="heatmap-quote-date">—</time></dd></div>
+      <div><dt>日线说明</dt><dd id="heatmap-quote-note">—</dd></div>
+      <div><dt>流通A股资料日期（GXRQ）</dt><dd><time id="heatmap-ltag-range">—</time></dd></div>
+      <div><dt>股本资料说明</dt><dd id="heatmap-ltag-note">—</dd></div>
+    </dl>
+    <div id="heatmap-board" class="heatmap-board" role="img" aria-label="大盘热图"></div>
+    <div id="heatmap-tooltip" class="heatmap-tooltip" hidden role="tooltip"></div>
+    <details id="heatmap-incomplete" hidden>
+      <summary id="heatmap-incomplete-title">数据不全</summary>
+      <div class="screener-table" role="region" aria-label="数据不全名单" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">代码</th><th scope="col">名称</th><th scope="col">原因</th></tr></thead>
+          <tbody id="heatmap-incomplete-rows"></tbody>
+        </table>
+      </div>
+    </details>
+  </main>
+  <dialog id="cost-dialog" aria-labelledby="cost-title" aria-describedby="cost-notice">
+    <h2 id="cost-title">确认分析费用</h2>
+    <p id="cost-selection"></p>
+    <p id="cost-notice"></p>
+    <p id="cost-estimate" hidden></p>
+    <label class="cost-confirm"><input id="cost-check" type="checkbox"> <span id="cost-phrase">我确认本次分析会产生模型费用</span></label>
+    <div class="dialog-actions">
+      <button id="cost-cancel" type="button">取消</button>
+      <button id="cost-submit" class="primary" type="button" disabled>确认并开始</button>
+    </div>
+  </dialog>
+  <footer class="spider-license"><span class="disclaimer">仅研究与模拟盘，不下单，不接入券商</span>
+    <a href="https://www.tradingview.com/">Charting by TradingView</a>
+    <span>TradingView Lightweight Charts™ Copyright © 2026 TradingView, Inc.</span>
+    开源许可
+    <a href="/vendor/lightweight-charts/LICENSE">lightweight-charts (Apache-2.0, TradingView, Inc.)</a>
+    <a href="/vendor/fonts/press-start-2p/OFL.txt">Press Start 2P (OFL)</a>
+    <a href="/vendor/fonts/fusion-pixel/OFL.txt">Fusion Pixel (OFL)</a>
+  </footer>
+</body>
+</html>

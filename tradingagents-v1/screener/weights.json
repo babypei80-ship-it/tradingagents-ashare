@@ -1,0 +1,16 @@
+{
+  "filters": {
+    "exclude_risk_names": true,
+    "exclude_suspended": true,
+    "exclude_bse": true,
+    "min_list_days": 365,
+    "min_turnover_cny": 100000000
+  },
+  "weights": {
+    "trend": 0.25,
+    "momentum": 0.2,
+    "value": 0.2,
+    "quality": 0.25,
+    "flow": 0.1
+  }
+}

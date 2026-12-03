@@ -1,0 +1,39 @@
+# 环境与依赖
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+npm-cache/
+.tools/
+
+# 密钥与本机凭据（绝不要入库）
+secrets/
+.env
+.env.*
+credentials.json
+**/credentials.json
+env.sh
+*.pem
+*.key
+id_ed25519*
+
+# 本机数据、缓存、账本
+cache/
+tdx-data/
+tdx-hq-cache/
+paper/
+watchlist/holdings.csv
+webui/data/
+webui/shots/
+screener/output/
+strategy/data/
+strategy/results/
+reports/
+*.parquet
+*.pkl
+*.log
+*.pid
+
+# 本机拉取器配置（只提交 example）
+**/cloud-pull/config.json
+**/cloud-snapshot/

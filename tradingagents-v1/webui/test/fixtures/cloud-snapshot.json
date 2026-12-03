@@ -1,0 +1,18 @@
+{
+  "pulled_at": "2026-11-30T09:59:56.620+08:00",
+  "fetched_at": "2026-11-30T10:00:03.354+08:00",
+  "cache_hit": false,
+  "age_ms": 0,
+  "source": "通达信量化模拟 TQ get_market_snapshot_batch（样例）",
+  "codes": ["600000.SH", "000601.SZ", "000001.SZ", "600519.SH", "601398.SH", "510300.SH", "510500.SH", "159915.SZ"],
+  "data": {
+    "600000.SH": {"Now":"9.50","LastClose":"10.00","Open":"9.80","Max":"10.10","Min":"9.45","Volume":"202429","Amount":"10741.10","Average":"9.70","Buyp":["9.50","0.00"],"Sellp":["9.51","0.00"],"Buyv":["100","0"],"Sellv":["200","0"],"Jjjz":"0.00"},
+    "000601.SZ": {"Now":"5.27","LastClose":"5.31","Open":"5.29","Max":"5.39","Min":"5.23","Volume":"202429","Amount":"10741.10"},
+    "000001.SZ": {"Now":"12.45","LastClose":"12.34","Volume":"23","Amount":"282"},
+    "600519.SH": {"Now":"1412.12","LastClose":"1410.12","Volume":"45","Amount":"63547"},
+    "601398.SH": {"Now":"6.13","LastClose":"6.18","Volume":"123","Amount":"746"},
+    "510300.SH": {"Now":"4.156","LastClose":"4.183","Volume":"1234","Amount":"5130.50"},
+    "510500.SH": {"Now":"5.293","LastClose":"5.312","Volume":"2345","Amount":"12412"},
+    "159915.SZ": {"Now":"2.345","LastClose":"2.355","Volume":"3456","Amount":"8104"}
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "adapter": "auto",
+  "etfs": ["510300", "510500", "159915"],
+  "refreshSeconds": 5,
+  "timeoutMs": 10000,
+  "cloudStaleMs": 30000,
+  "bridgeMode": "persistent"
+}

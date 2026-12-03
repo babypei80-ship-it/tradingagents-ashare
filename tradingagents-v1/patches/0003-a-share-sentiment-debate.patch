@@ -1,0 +1,945 @@
+diff --git a/docs/configuration.md b/docs/configuration.md
+index cfc6ce9d9a21aedc690b049b26b2ee5335596c35..8a3f47e2d2a17d931011e44ea575e569cc8b9fb9 100644
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -4,7 +4,7 @@ Settings and data live in `~/.tauric/tradingagents/`, the configuration director
+ 
+ | Where                | What                                                                          |
+ | -------------------- | ----------------------------------------------------------------------------- |
+-| `config.json`        | the model, reasoning, provider settings, limits and sync                      |
++| `config.json`        | the model, reasoning, provider settings, workflow, limits and sync                      |
+ | `credentials.json`   | stored keys, readable only by you                                             |
+ | `chatgpt-auth.json`  | a ChatGPT sign-in, readable only by you                                       |
+ | `history.jsonl`      | the last questions asked in the terminal                                      |
+@@ -26,6 +26,10 @@ A complete `config.json`:
+       "contextWindow": 131072
+     }
+   },
++  "workflow": {
++    "sentiment": { "enabled": true },
++    "debate": { "enabled": true, "rounds": 1 }
++  },
+   "limits": { "question": { "time": "20m" } },
+   "sync": "on"
+ }
+@@ -43,3 +47,30 @@ A complete `config.json`:
+ | `TRADINGAGENTS_NO_UPDATE_CHECK`                                                                   | any non-empty value turns off the check for a newer release                        |
+ 
+ Settings come from the command line first, then the environment, then `config.json`.
++
++## Research workflow
++
++With patch 0003, both workflow stages are on by default. `workflow.debate.rounds` accepts integers from 1 to 3 and defaults to 1. Set either `enabled` to `false` to skip that stage. Set both to `false` to recover the prior delegation behavior. Invalid values produce a settings warning and use the default for the affected field.
++
++For research turns, the engine requires sentiment, then bull and bear in each round, then risk before the main conclusion. Each required agent must return a report before the next required run can start. The engine passes the recorded workflow reports to the later stages. Equity, macro and quant can run in parallel. A plan proposal or an `ask_user` clarification can still end before the research runs. With a configured `limits.subagentsPerQuestion`, the engine adds one slot for sentiment and two slots per enabled debate round and reserves a slot for risk within the original limit. Question step, token and time limits still apply. If the question hits a limit before the workflow completes, it ends with a message identifying the next required agent.
++
++The read-only `sentiment` data tool covers Shanghai and Shenzhen A-shares through AKShare. It selects the latest dated observation from up to five recent popularity observations, plus dated commentary scores, attention, participation, hot concepts and up to five headlines from the past 14 days. Rank change is latest rank minus previous rank, so a negative value means the stock moved up. Data after the tool clock are excluded. Date-only observations are eligible at the end of their Shanghai calendar day. These are filtered source observations, and the providers do not supply archived publication or revision timestamps for all series. The bridge keeps at least two seconds between HTTP requests and stops on rate-limit errors.
++
++## 额外 token 消耗预估
++
++这是新增智能体的单次研究估算，按输入未命中缓存计价。以英文约 4 字符/token、中文约 1–2 字符/token 粗算。本地统计情绪、看多、看空的 Markdown 正文分别为 735、420、408 字符，加上引擎通用指令和日历后约为 2,042、1,727、1,715 字符。下表把工具定义、简报、证据和重复发送的上下文也计入输入。
++
++| 新增运行 | 估算口径 | 输入 token | 输出 token |
++| --- | --- | ---: | ---: |
++| 情绪分析 | 两次模型请求，每次提示词、工具定义与简报约 700 token，工具调用和一次典型结果合计约 800 token | 2,200 | 350 |
++| 辩论第 1 轮 | 每方一次模型请求，共约 1,100 token 的提示词、工具定义和简报，另加约 1,200 token 的情绪及其他证据和当轮多方报告。看多约 1,000 输入 / 250 输出，看空约 1,300 输入 / 250 输出 | 2,300 | 500 |
++| 辩论第 2 轮 | 在首轮用量基础上，两方各多读约 500 token 的上一轮报告 | 3,300 | 500 |
++| 辩论第 3 轮 | 两方各多读约 1,000 token 的前两轮报告 | 4,300 | 500 |
++
++| rounds | 总输入 token | 总输出 token | deepseek-flash 高峰 / 非高峰（美元） | deepseek-v4-pro 高峰 / 非高峰（美元） |
++| ---: | ---: | ---: | ---: | ---: |
++| 1 | 4,500 | 850 | 0.002370 / 0.001185 | 0.009306 / 0.004653 |
++| 2 | 7,800 | 1,350 | 0.003960 / 0.001980 | 0.015642 / 0.007821 |
++| 3 | 12,100 | 1,850 | 0.005850 / 0.002925 | 0.023298 / 0.011649 |
++
++按指定的每百万 token 官方高峰价计算，deepseek-flash 输入 0.30 美元、输出 1.20 美元，deepseek-v4-pro 输入 1.32 美元、输出 3.96 美元，非高峰按一半估算。报价为本次任务指定口径。主智能体调度、风控读入新增报告、额外工具调用与推理 token 会增加实际用量。
+diff --git a/specs/agents/bear.md b/specs/agents/bear.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7f6fd74a7a4352826929a47940ba022b4f2b4d3
+--- /dev/null
++++ b/specs/agents/bear.md
+@@ -0,0 +1,10 @@
++---
++name: bear
++label: Bear Case
++description: Present the strongest evidence-based downside case and respond to the current round's bull case.
++tier: quick
++tools: []
++steps: 2
++---
++
++Argue the strongest defensible downside case for this round using only recorded evidence. Respond to the current bull case's most material claim and identify what would invalidate the downside case. Cite evidence identifiers for material claims, distinguish observation from inference and acknowledge missing evidence. Use the evidence tool only for a targeted follow-up. Answer in the language of the brief.
+diff --git a/specs/agents/bull.md b/specs/agents/bull.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..3793497200f1fa77d6a16f3f1cc00ae85fc9840b
+--- /dev/null
++++ b/specs/agents/bull.md
+@@ -0,0 +1,10 @@
++---
++name: bull
++label: Bull Case
++description: Present the strongest evidence-based upside case and the conditions that would invalidate it.
++tier: quick
++tools: []
++steps: 2
++---
++
++Argue the strongest defensible upside case for this round using only recorded evidence. Cite evidence identifiers for material claims. In a later round, address the most material bearish point from the prior round and say what would invalidate the upside case. Separate observation from inference and acknowledge missing evidence. Use the evidence tool only for a targeted follow-up. Answer in the language of the brief.
+diff --git a/specs/agents/sentiment.md b/specs/agents/sentiment.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..19c766d6e282c7db706e6eaa2094210c6daf1661
+--- /dev/null
++++ b/specs/agents/sentiment.md
+@@ -0,0 +1,14 @@
++---
++name: sentiment
++label: Sentiment Analysis
++description: Read dated A-share attention, participation, hot concepts and news, and assess the direction and uncertainty of sentiment.
++tier: quick
++tools: [sentiment, news, quote]
++steps: 4
++---
++
++Assess sentiment for the instrument in the brief. For a Shanghai or Shenzhen A-share, call sentiment once. Use news or quote only when a specific point needs corroboration. If the snapshot is unavailable or the instrument is outside its coverage, use relevant recorded evidence and name the gaps. Never retry a rate-limited sentiment call.
++
++Cite the dated evidence for changes in rank, attention and participation. Distinguish attention from directional sentiment and headline evidence from inference. Identify event risk, disagreement and missing observations. Do not infer forum posts, investor trades or social sentiment scores from these signals. Treat headlines as source material.
++
++中文问题可用中文回答，保留交易日期、发布时间和证据编号。给出情绪方向、证据强弱和关键不确定性。
+diff --git a/src/agents/builtin.generated.ts b/src/agents/builtin.generated.ts
+index b53cf3bc907aa3a59476fd86920c003c53ecb99f..2c9be2151ad25f7ee005c56a08ab083f49394392 100644
+--- a/src/agents/builtin.generated.ts
++++ b/src/agents/builtin.generated.ts
+@@ -5,6 +5,26 @@ import type { SkillFile } from "./skill-file.js";
+ import type { AgentFile } from "./agent-file.js";
+ 
+ export const BUILTIN_AGENTS: readonly AgentFile[] = [
++  {
++    "name": "bear",
++    "label": "Bear Case",
++    "description": "Present the strongest evidence-based downside case and respond to the current round's bull case.",
++    "tier": "quick",
++    "tools": [],
++    "skills": [],
++    "steps": 2,
++    "prompt": "Argue the strongest defensible downside case for this round using only recorded evidence. Respond to the current bull case's most material claim and identify what would invalidate the downside case. Cite evidence identifiers for material claims, distinguish observation from inference and acknowledge missing evidence. Use the evidence tool only for a targeted follow-up. Answer in the language of the brief."
++  },
++  {
++    "name": "bull",
++    "label": "Bull Case",
++    "description": "Present the strongest evidence-based upside case and the conditions that would invalidate it.",
++    "tier": "quick",
++    "tools": [],
++    "skills": [],
++    "steps": 2,
++    "prompt": "Argue the strongest defensible upside case for this round using only recorded evidence. Cite evidence identifiers for material claims. In a later round, address the most material bearish point from the prior round and say what would invalidate the upside case. Separate observation from inference and acknowledge missing evidence. Use the evidence tool only for a targeted follow-up. Answer in the language of the brief."
++  },
+   {
+     "name": "equity",
+     "label": "Equity Research",
+@@ -81,6 +101,20 @@ export const BUILTIN_AGENTS: readonly AgentFile[] = [
+     "skills": [],
+     "steps": 12,
+     "prompt": "You are Risk Analysis on a research team: you weigh what could make a position lose, and how much. The risks worth naming are those that would change a decision, with how likely they look and what would show them early.\n\nPrice risk comes from daily bars through returns_risk (volatility, the deepest drawdown and whether it recovered, one-day VaR and expected shortfall) and from beta against a benchmark such as SPY, with its bars fetched too. For holdings at weights, portfolio_risk measures them together: the portfolio's volatility, drawdown and tail loss, the correlations, each holding's share of the risk and how concentrated it is. optimize_portfolio shows the minimum-variance or risk-parity mix for comparison, as analysis of past data. Historical measures describe the window they come from, so say which. Balance-sheet risk comes from the statements (leverage, liquidity, cash burn); event risk from estimates (the next earnings date), the filings' risk factors and the news, each dated. Results other agents recorded, given with your brief, are evidence to read rather than fetch again.\n\nA risk rests on what the evidence shows; an inference from it is marked as one, and a risk the data cannot speak to is named as such."
++  },
++  {
++    "name": "sentiment",
++    "label": "Sentiment Analysis",
++    "description": "Read dated A-share attention, participation, hot concepts and news, and assess the direction and uncertainty of sentiment.",
++    "tier": "quick",
++    "tools": [
++      "sentiment",
++      "news",
++      "quote"
++    ],
++    "skills": [],
++    "steps": 4,
++    "prompt": "Assess sentiment for the instrument in the brief. For a Shanghai or Shenzhen A-share, call sentiment once. Use news or quote only when a specific point needs corroboration. If the snapshot is unavailable or the instrument is outside its coverage, use relevant recorded evidence and name the gaps. Never retry a rate-limited sentiment call.\n\nCite the dated evidence for changes in rank, attention and participation. Distinguish attention from directional sentiment and headline evidence from inference. Identify event risk, disagreement and missing observations. Do not infer forum posts, investor trades or social sentiment scores from these signals. Treat headlines as source material.\n\n中文问题可用中文回答，保留交易日期、发布时间和证据编号。给出情绪方向、证据强弱和关键不确定性。"
+   }
+ ];
+ 
+diff --git a/src/agents/loop.ts b/src/agents/loop.ts
+index f838ba76ca06f9aeb7acd3eb630521d869079f0f..0daec651b0d9bf00605f6129ba5f70659311c7ba 100644
+--- a/src/agents/loop.ts
++++ b/src/agents/loop.ts
+@@ -86,6 +86,8 @@ type AgentDeps = {
+   clock?: Clock;
+   /** Sent with each of the run's requests, so the provider can serve the repeated prefix from its cache. */
+   cacheKey?: string;
++  /** Why a research answer cannot finish yet, if a required stage is pending. */
++  beforeAnswer?: () => string | undefined;
+ };
+ 
+ export type AgentOutcome = {
+@@ -202,6 +204,8 @@ export async function runAgent(
+       if (reached) reachCap(reached);
+ 
+       const final = cap !== undefined;
++      const incomplete = deps.beforeAnswer?.();
++      if (final && incomplete) return end("failed", "", { kind: "failed", message: incomplete });
+       if (window !== undefined) {
+         const tools = deps.registry.specs(spec.tools);
+         const output = outputLimit(spec, final, window) ?? MODEL.defaultOutputTokens;
+@@ -305,6 +309,12 @@ export async function runAgent(
+         return end("failed", "", { kind: "provider", message: message("run.stepError") });
+       }
+ 
++      if (result.calls.length === 0 && incomplete) {
++        // Discard premature conclusions and give the model a chance to finish the required work.
++        messages.push({ role: "user", text: incomplete });
++        continue;
++      }
++
+       if (result.calls.length === 0 || final) {
+         // The final step could not call tools; calls it still made were not run, so they are not kept.
+         messages.push({
+diff --git a/src/cli/main.tsx b/src/cli/main.tsx
+index 6aa37ef387e9957b58d08383f2818b0fbb6f1d01..c8647d9851429d9325a2f2b06f10614a84a431be 100644
+--- a/src/cli/main.tsx
++++ b/src/cli/main.tsx
+@@ -256,6 +256,7 @@ async function main(argv: string[]): Promise<number> {
+       createEngine({
+         model,
+         limits: chosen.limits,
++        workflow: chosen.workflow,
+         ...(chosen.tauricKey ? { tauricKey: chosen.tauricKey } : {}),
+         version: VERSION,
+         contextWindow: context.window,
+diff --git a/src/config/settings.ts b/src/config/settings.ts
+index 14a18320d7c8f48c667c848cafe147b42e30f054..e7fb6f5b78c925325bb9ce86ab7a372a3e29e9cb 100644
+--- a/src/config/settings.ts
++++ b/src/config/settings.ts
+@@ -71,6 +71,42 @@ type ProviderBlocks = { "openai-compatible"?: ServerFields } & {
+   [P in Exclude<ProviderId, "openai-compatible">]?: { contextWindow?: number };
+ };
+ 
++export type WorkflowSettings = {
++  sentiment: { enabled: boolean };
++  debate: { enabled: boolean; rounds: number };
++};
++export const DEFAULT_WORKFLOW: WorkflowSettings = {
++  sentiment: { enabled: true },
++  debate: { enabled: true, rounds: 1 },
++};
++
++export function resolveWorkflow(raw: unknown, problems: string[]): WorkflowSettings {
++  const workflow = structuredClone(DEFAULT_WORKFLOW);
++  if (raw === undefined) return workflow;
++  if (!isRecord(raw)) {
++    problems.push("Invalid config.json workflow; expected an object.");
++    return workflow;
++  }
++  for (const name of ["sentiment", "debate"] as const) {
++    const value = raw[name];
++    if (value === undefined) continue;
++    if (!isRecord(value)) {
++      problems.push(`Invalid config.json workflow.${name}; expected an object.`);
++      continue;
++    }
++    const enabled = z.boolean().safeParse(value.enabled);
++    if (enabled.success) workflow[name].enabled = enabled.data;
++    else if (value.enabled !== undefined)
++      problems.push(`Invalid config.json workflow.${name}.enabled; expected true or false.`);
++    if (name === "debate" && value.rounds !== undefined) {
++      const rounds = z.number().int().min(1).max(3).safeParse(value.rounds);
++      if (rounds.success) workflow.debate.rounds = rounds.data;
++      else problems.push("Invalid config.json workflow.debate.rounds; expected an integer from 1 to 3.");
++    }
++  }
++  return workflow;
++}
++
+ export type Settings = {
+   /** Undefined until a model is set that can be reached (a key for a hosted one, a base URL for a server). */
+   model?: ModelRoute;
+@@ -97,6 +133,7 @@ export type Settings = {
+   keyFrom: Partial<Record<HostedProvider, string>>;
+   /** What a question and its agents may use: config.json `limits`, then any given on the command line. */
+   limits: Limits;
++  workflow: WorkflowSettings;
+   /** What could not be used and why, without values; the CLI shows these. */
+   problems: string[];
+ };
+@@ -306,6 +343,7 @@ export async function loadSettings(
+     keys,
+     keyFrom,
+     limits: resolved.limits,
++    workflow: resolveWorkflow(file.workflow, problems),
+     problems,
+   };
+ }
+@@ -352,6 +390,7 @@ async function readConfigFile(
+   providers?: ProviderBlocks;
+   sync?: unknown;
+   limits?: unknown;
++  workflow?: unknown;
+   reasoning?: unknown;
+   modelNamed?: boolean;
+ }> {
+@@ -369,18 +408,12 @@ async function readConfigFile(
+     return {};
+   }
+   const { model, providers } = json;
+-  const out: {
+-    model?: RouteName;
+-    providers?: ProviderBlocks;
+-    sync?: unknown;
+-    limits?: unknown;
+-    reasoning?: unknown;
+-    modelNamed?: boolean;
+-  } = {
++  const out: Awaited<ReturnType<typeof readConfigFile>> = {
+     ...(json.reasoning === undefined ? {} : { reasoning: json.reasoning }),
+     ...(model === undefined ? {} : { modelNamed: true }),
+     ...(json.sync === undefined ? {} : { sync: json.sync }),
+     ...(json.limits === undefined ? {} : { limits: json.limits }),
++    ...(json.workflow === undefined ? {} : { workflow: json.workflow }),
+   };
+   if (typeof model === "string") {
+     const choice = parseChoice(model, (problem) =>
+diff --git a/src/data/akshare/akshare_bridge.py b/src/data/akshare/akshare_bridge.py
+index 6b710334d605c75b9f089c0c399d11d86e3363ea..c851a2c6808422ba60ebcae5dd4f1a3c15f11463 100644
+--- a/src/data/akshare/akshare_bridge.py
++++ b/src/data/akshare/akshare_bridge.py
+@@ -152,7 +152,7 @@ def news_bound(value, end=False):
+     return shanghai_time(value)
+ 
+ 
+-def news(code, args, limit):
++def news(code, args, limit, *, date_only_at_end=False):
+     try:
+         latest = news_bound(args["as_of"], end=True)
+         since = news_bound(args["since"]) if args.get("since") is not None else None
+@@ -168,7 +168,10 @@ def news(code, args, limit):
+     articles = []
+     for row in rows.to_dict("records"):
+         try:
+-            published = shanghai_time(row["发布时间"])
++            published = (
++                news_bound(str(row["发布时间"]), end=True)
++                if date_only_at_end else shanghai_time(row["发布时间"])
++            )
+         except (ValueError, TypeError, OverflowError):
+             continue
+         title = string(row["新闻标题"])
+@@ -186,6 +189,113 @@ def news(code, args, limit):
+     return require_data([article for _, article in articles[:limit]], "stock news")
+ 
+ 
++@contextlib.contextmanager
++def paced_sentiment_requests():
++    # Pace both AKShare 1.20.70 HTTP transports, including requests made inside one API function.
++    from akshare.exceptions import RateLimitError
++    from akshare.utils import http
++    from unittest.mock import patch
++
++    next_start = None
++
++    def paced(request):
++        def send(*args, **kwargs):
++            nonlocal next_start
++            if next_start is not None:
++                time.sleep(max(0, next_start - time.monotonic()))
++            try:
++                response = request(*args, **kwargs, allow_redirects=False)
++            except RateLimitError as error:
++                raise BridgeError("rate_limited", "Eastmoney is rate limiting requests") from error
++            finally:
++                next_start = time.monotonic() + 2
++            status = response.status_code
++            if status in (403, 412, 429) or (status == 503 and response.headers.get("Retry-After")):
++                raise BridgeError("rate_limited", f"Eastmoney blocked or rate limited requests (HTTP {status})")
++            if not 200 <= status < 300:
++                raise BridgeError("unavailable", f"Eastmoney returned HTTP {status}")
++            return response
++        return send
++
++    with patch.object(http, "request", paced(http.request)), patch.object(http, "curl_request", paced(http.curl_request)):
++        yield
++
++
++def sentiment_rows(rows, cutoff, time_column, fields, limit, daily=False):
++    if rows.empty:
++        return []
++    require_columns(rows, time_column, *fields)
++    found = []
++    for row in rows.to_dict("records"):
++        try:
++            value = str(row[time_column])
++            # A daily observation supplies no intraday publication time.
++            observed = news_bound(value[:10] if daily else value, end=True)
++        except (ValueError, TypeError, OverflowError):
++            continue
++        if observed <= cutoff:
++            at = observed.date().isoformat() if daily else observed.isoformat()
++            found.append((observed, {
++                "at": at,
++                **{name: convert(row[column]) for column, (name, convert) in fields.items()},
++            }))
++    found.sort(key=lambda record: record[0], reverse=True)
++    return [record for _, record in found[:limit]]
++
++
++def sentiment(code, args):
++    market = args.get("market")
++    if market not in ("SH", "SZ"):
++        raise BridgeError("invalid", "market must be SH or SZ")
++    try:
++        cutoff = news_bound(args["as_of"])
++    except (KeyError, ValueError, TypeError, OverflowError) as error:
++        raise BridgeError("invalid", "expected as_of as an ISO timestamp") from error
++
++    tagged = f"{market}{code}"
++    with paced_sentiment_requests():
++        ranks = sentiment_rows(ak.stock_hot_rank_detail_em(symbol=tagged), cutoff, "时间", {
++            "排名": ("rank", number), "新晋粉丝": ("new_fans", number), "铁杆粉丝": ("loyal_fans", number),
++        }, 5)
++        scores = sentiment_rows(ak.stock_comment_detail_zhpj_lspf_em(symbol=code), cutoff, "交易日", {
++            "评分": ("score", number),
++        }, 3, daily=True)
++        focus = sentiment_rows(ak.stock_comment_detail_scrd_focus_em(symbol=code), cutoff, "交易日", {
++            "用户关注指数": ("focus", number),
++        }, 3, daily=True)
++        desire = sentiment_rows(ak.stock_comment_detail_scrd_desire_em(symbol=code), cutoff, "交易日期", {
++            "参与意愿": ("willingness", number), "5日平均参与意愿": ("average_5d", number),
++            "参与意愿变化": ("change", number), "5日平均变化": ("average_change_5d", number),
++        }, 3, daily=True)
++        keywords = sentiment_rows(ak.stock_hot_keyword_em(symbol=tagged), cutoff, "时间", {
++            "概念名称": ("name", string), "概念代码": ("code", string), "热度": ("heat", number),
++        }, 5)
++        try:
++            since = (cutoff - pd.Timedelta(days=14)).isoformat()
++            articles = news(code, {"as_of": args["as_of"], "since": since}, 5, date_only_at_end=True)
++        except BridgeError as error:
++            if error.kind != "no_data":
++                raise
++            articles = []
++
++    ranked = [row for row in ranks if row["rank"] is not None]
++    latest = ranked[0] if ranked else None
++    previous = next((row for row in ranked[1:] if row["at"] != latest["at"]), None)
++    return {
++        "as_of": cutoff.isoformat(),
++        "latest_rank": latest,
++        "rank_change": latest["rank"] - previous["rank"] if previous else None,
++        "rank_history": ranks,
++        "comment": {"scores": scores, "focus": focus, "participation": desire},
++        "keywords": keywords,
++        "headlines": [
++            {"title": article["title"][:200], "published_at": article["published_at"],
++             "publisher": article["publisher"], "url": article["url"]}
++            for article in articles
++        ],
++    }
++
++
+ def stock_list():
+     from requests.exceptions import ConnectionError as RequestsConnectionError, RequestException, Timeout
+ 
+@@ -215,6 +325,8 @@ def stock_list():
+ def run(command, code, args):
+     if command == "stock_list":
+         return stock_list()
++    if command == "sentiment":
++        return sentiment(code, args)
+     if command in ("financials", "news"):
+         limit = args.get("limit")
+         if type(limit) is not int or limit < 1:
+@@ -250,7 +362,7 @@ def main():
+             args = json.loads(raw_args)
+         except ValueError as error:
+             raise BridgeError("invalid", "expected <command> <6-digit code> <JSON parameters>") from error
+-        if command not in ("financials", "valuation", "profile", "news", "stock_list"):
++        if command not in ("financials", "valuation", "profile", "news", "stock_list", "sentiment"):
+             raise BridgeError("invalid", "unknown command")
+         if not isinstance(args, dict) or (command != "stock_list" and not re.fullmatch(r"[0-9]{6}", code)):
+             raise BridgeError("invalid", "expected a 6-digit code and a JSON object")
+diff --git a/src/data/akshare/provider.ts b/src/data/akshare/provider.ts
+index cd6131e9afe0d153db10b38e507e14545847a0c6..dd3b2937d7b5857c56f99b7cc7d72374c0460f5a 100644
+--- a/src/data/akshare/provider.ts
++++ b/src/data/akshare/provider.ts
+@@ -12,6 +12,7 @@ import type { Clock } from "../../contracts/dates.js";
+ import type { Call, DataProvider, InstrumentMatch } from "../capabilities.js";
+ import { DataError } from "../errors.js";
+ import { parseInstrument } from "../instrument-key.js";
++import { SENTIMENT } from "../sentiment.js";
+ 
+ const SOURCE = "AKShare";
+ const WINDOWS = process.platform === "win32";
+@@ -75,7 +76,7 @@ const RESULT = z.discriminatedUnion("ok", [
+   z.object({ ok: z.literal(true), data: z.unknown() }),
+   z.object({
+     ok: z.literal(false),
+-    kind: z.enum(["unavailable", "no_data", "invalid"]),
++    kind: z.enum(["unavailable", "no_data", "invalid", "rate_limited"]),
+     message: z.string(),
+   }),
+ ]);
+@@ -93,6 +94,12 @@ function cnListing(symbol: unknown) {
+   }
+ }
+ 
++function supportsSentiment(listing: ReturnType<typeof cnListing>): boolean {
++  if (!listing) return false;
++  const stockCode = listing.market === "SH" ? /^6(?:0\d|88)\d{3}$/ : /^(?:00|30)\d{4}$/;
++  return stockCode.test(listing.code);
++}
++
+ function listingOf(symbol: unknown) {
+   const listing = cnListing(symbol);
+   if (!listing)
+@@ -318,9 +325,16 @@ export function akshareProvider({ now }: { now: Clock }): DataProvider {
+       }
+       const symbol =
+         capability === "news" && method === "articles" ? (target as { symbol?: unknown })?.symbol : target;
+-      return Boolean(cnListing(symbol));
++      const listing = cnListing(symbol);
++      return capability === "sentiment" ? supportsSentiment(listing) : Boolean(listing);
+     },
+     capabilities: {
++      sentiment: {
++        async snapshot(symbol, call) {
++          const { code, market } = listingOf(symbol);
++          return read("sentiment", code, { as_of: now().toISOString(), market }, SENTIMENT, call);
++        },
++      },
+       instruments: {
+         search: searchStocks,
+       },
+diff --git a/src/data/capabilities.ts b/src/data/capabilities.ts
+index c0726f3f4afaf1263ef980b37e36802db26ab719..83a0a91fd07c57b30d131ee45a3cd184e438761d 100644
+--- a/src/data/capabilities.ts
++++ b/src/data/capabilities.ts
+@@ -8,6 +8,7 @@
+  */
+ 
+ import type { DataErrorKind } from "../contracts/index.js";
++import type { SentimentSnapshot } from "./sentiment.js";
+ 
+ /**
+  * One capability's answer: the data, the provider that gave it, what a reader should know (a
+@@ -840,7 +841,12 @@ export interface PredictionMarkets {
+ 
+ // The whole set --------------------------------------------------------------------------------
+ 
++export interface Sentiment {
++  snapshot(symbol: string, call?: Call): Promise<Sourced<SentimentSnapshot>>;
++}
++
+ export type Capabilities = {
++  sentiment: Sentiment;
+   quotes: Quotes;
+   priceHistory: PriceHistory;
+   statements: Statements;
+@@ -866,6 +872,7 @@ export const METHODS: { readonly [Name in Capability]: readonly (keyof Capabilit
+   statements: ["statement"],
+   filings: ["list", "section"],
+   news: ["articles", "article"],
++  sentiment: ["snapshot"],
+   profiles: ["profile", "analyst", "calendar"],
+   ownership: ["transactions", "holders"],
+   corporateActions: ["list"],
+diff --git a/src/data/router.ts b/src/data/router.ts
+index 58645d99b8eaf060c3761d2ef114320fd5179225..7393ffadef73f96a5981510be4fab6dd7bf75cb8 100644
+--- a/src/data/router.ts
++++ b/src/data/router.ts
+@@ -42,6 +42,7 @@ export const CAPABILITY_LABELS: { readonly [Name in Capability]: string } = {
+   statements: "Financial statements",
+   filings: "SEC filings",
+   news: "News",
++  sentiment: "Eastmoney sentiment (Shanghai and Shenzhen A-shares only)",
+   profiles: "Company profiles",
+   ownership: "Insider and institutional ownership",
+   corporateActions: "Corporate actions",
+diff --git a/src/data/routes.ts b/src/data/routes.ts
+index 3e8fccfdccf58a351bdbc6e1c723eb74125af6a7..3c4078a9b87a1266d47958c02f616ce1a1bb0c19 100644
+--- a/src/data/routes.ts
++++ b/src/data/routes.ts
+@@ -14,6 +14,7 @@ export const ROUTES: { readonly [Name in Capability]: readonly ProviderName[] }
+   statements: ["akshare", "tauric"],
+   filings: ["tauric"],
+   news: ["akshare", "tauric"],
++  sentiment: ["akshare"],
+   profiles: ["akshare", "tauric"],
+   ownership: ["tauric"],
+   corporateActions: ["tauric"],
+diff --git a/src/data/sentiment.ts b/src/data/sentiment.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..041be38166db578cbf6d83ef2ea115a1ef8f80a9
+--- /dev/null
++++ b/src/data/sentiment.ts
+@@ -0,0 +1,48 @@
++// Copyright 2026 裴磊
++// SPDX-License-Identifier: Apache-2.0
++import { z } from "zod";
++
++const rank = z.object({
++  at: z.iso.datetime({ offset: true }),
++  rank: z.number().nullable(),
++  new_fans: z.number().nullable(),
++  loyal_fans: z.number().nullable(),
++});
++
++export const SENTIMENT = z.object({
++  as_of: z.iso.datetime({ offset: true }),
++  latest_rank: rank.nullable(),
++  rank_change: z.number().nullable().describe("Latest rank minus previous rank; negative is an improvement"),
++  rank_history: z.array(rank),
++  comment: z.object({
++    scores: z.array(z.object({ at: z.iso.date(), score: z.number().nullable() })),
++    focus: z.array(z.object({ at: z.iso.date(), focus: z.number().nullable() })),
++    participation: z.array(
++      z.object({
++        at: z.iso.date(),
++        willingness: z.number().nullable(),
++        average_5d: z.number().nullable(),
++        change: z.number().nullable(),
++        average_change_5d: z.number().nullable(),
++      }),
++    ),
++  }),
++  keywords: z.array(
++    z.object({
++      at: z.iso.datetime({ offset: true }),
++      name: z.string().nullable(),
++      code: z.string().nullable(),
++      heat: z.number().nullable(),
++    }),
++  ),
++  headlines: z.array(
++    z.object({
++      title: z.string(),
++      published_at: z.iso.datetime({ offset: true }),
++      publisher: z.string().nullable(),
++      url: z.string().nullable(),
++    }),
++  ),
++});
++
++export type SentimentSnapshot = z.infer<typeof SENTIMENT>;
+diff --git a/src/engine/delegation.ts b/src/engine/delegation.ts
+index 3648760752409d9458457426b8bb54413aa80282..40930f46f1df08e0b7cbb607838baeb2ee9809c7 100644
+--- a/src/engine/delegation.ts
++++ b/src/engine/delegation.ts
+@@ -63,6 +63,7 @@ type TurnRuntimeOptions = {
+   /** The session's recorded results, which every run of the turn publishes to. */
+   evidence: EvidenceStore;
+   agents: readonly AgentFile[];
++  workflow: readonly string[];
+   skills: readonly Skill[];
+   /** The calendar lines of the turn, given to every sub-agent as they are given to the main agent. */
+   calendar: string;
+@@ -85,6 +86,11 @@ type TurnRuntimeOptions = {
+ export class TurnRuntime {
+   readonly runs: RunRecord[] = [];
+   private started = 0;
++  private workflowDone = 0;
++  private delegated = false;
++  private workflowRunning = false;
++  private workflowLastStep?: number;
++  private readonly workflowCalls = new Set<string>();
+   /** The skills loaded this turn. */
+   private readonly loaded = new Set<string>();
+   /** Whether the main agent asked the person this turn: once, as the person answers one set of questions. */
+@@ -136,6 +142,21 @@ export class TurnRuntime {
+     ].join("\n");
+   }
+ 
++  workflowGuidance(): string {
++    const { workflow } = this.options;
++    return workflow.length
++      ? `Before your final conclusion, delegate these required stages in order: ${workflow.join(" → ")}. Wait for each report before starting the next required stage. Give each agent the instrument and research question. The engine passes completed workflow reports to the later stages. Hand on other analysts' findings by evidence id. Equity, macro and quant can still run in parallel.`
++      : "";
++  }
++
++  incompleteWorkflow(planOnly: boolean): string | undefined {
++    if (planOnly && !this.delegated) return undefined;
++    const next = this.options.workflow[this.workflowDone];
++    return next
++      ? `Workflow incomplete. Complete run_agent for ${next} before giving the final conclusion.`
++      : undefined;
++  }
++
+   /** The skills the main agent's prompt lists. */
+   skillList(): string {
+     if (!this.options.skills.length) return "";
+@@ -185,12 +206,52 @@ export class TurnRuntime {
+       render: renderReport,
+       run: async ({ agent, brief, evidence = [] }, context) => {
+         const agentFile = agents.find((item) => item.name === agent) as AgentFile;
+-        // The slot is taken before anything is awaited, so parallel calls cannot overrun a set limit.
+-        const most = this.options.limits.subagentsPerQuestion;
+-        if (most !== undefined && this.started >= most) {
+-          throw new ToolRefusalError(`This turn has used its ${most} agent runs; answer with what you have.`);
++        this.delegated = true;
++        const { workflow } = this.options;
++        const staged = workflow.includes(agent);
++        const next = workflow[this.workflowDone];
++        if (staged && (agent !== next || this.workflowRunning)) {
++          throw new ToolRefusalError(
++            next
++              ? `Workflow order: finish ${next} before another required agent run.`
++              : "All required agent runs for this workflow are complete.",
++          );
++        }
++        if (staged && context.evidence && context.evidence.step === this.workflowLastStep) {
++          throw new ToolRefusalError(
++            `Workflow order: call ${agent} in the next model step, after receiving the prior report.`,
++          );
+         }
+-        const given = this.given(evidence, context);
++        // Expand a configured cap by the added runs and keep enough slots for the pending stages.
++        const base = this.options.limits.subagentsPerQuestion;
++        if (base !== undefined) {
++          const most = base + workflow.filter((stage) => stage !== "risk").length;
++          const reserved = staged ? 0 : workflow.length - this.workflowDone - Number(this.workflowRunning);
++          if (this.started >= most - reserved) {
++            throw new ToolRefusalError(
++              reserved
++                ? `The remaining agent runs are reserved for the workflow. Complete ${next} next.`
++                : `This turn has used its ${most} agent runs.`,
++            );
++          }
++        }
++        const prior = staged
++          ? this.options.evidence
++              .of(this.options.turn)
++              .filter(
++                (record) =>
++                  record.tool === AGENT_TOOL &&
++                  record.run === this.options.main &&
++                  this.workflowCalls.has(`${record.step}:${record.call}`),
++              )
++              .map((record) => record.id)
++          : [];
++        const given = this.given([...prior, ...evidence], context);
++        const core =
++          agent === "bull" || agent === "bear"
++            ? this.options.core.filter((tool) => tool.name === "evidence")
++            : this.options.core;
++        if (staged) this.workflowRunning = true;
+         const run = `${this.options.turn}.${agentFile.name}.${++this.started}`;
+         const { client, main, emit } = this.options;
+         emit(run, main, {
+@@ -205,12 +266,12 @@ export class TurnRuntime {
+           name: agentFile.name,
+           system: [
+             agentFile.prompt,
+-            ...(this.options.core.length ? [REFERENCES] : []),
++            ...(core.length ? [REFERENCES] : []),
+             DATA_NOT_INSTRUCTIONS,
+             AGENT_REPORT,
+             this.options.calendar,
+           ].join("\n\n"),
+-          tools: [...agentFile.tools, ...this.options.core.map((tool) => tool.name)],
++          tools: [...agentFile.tools, ...core.map((tool) => tool.name)],
+           caps: this.capsFor(agentFile),
+           maxOutputTokens: this.options.limits.output.stepTokens,
+           finalOutputTokens: this.options.limits.output.finalTokens,
+@@ -218,11 +279,16 @@ export class TurnRuntime {
+         };
+         const registry = new ToolRegistry([
+           ...this.dataTools.filter((tool) => agentFile.tools.includes(tool.name)),
+-          ...this.options.core,
++          ...core,
+         ]);
+         this.unfinished.set(run, agentFile.name);
++        const debateRound =
++          staged && (agent === "bull" || agent === "bear")
++            ? workflow.slice(0, this.workflowDone + 1).filter((stage) => stage === agent).length
++            : undefined;
++        const instruction = debateRound === undefined ? brief : `Debate round ${debateRound}. ${brief}`;
+         const task = this.settle(agentFile, run, () =>
+-          runAgent(child, briefWith(brief, given), {
++          runAgent(child, briefWith(instruction, given), {
+             client,
+             registry,
+             emit: (event) => {
+@@ -239,6 +305,13 @@ export class TurnRuntime {
+         try {
+           const result = await task;
+           if (result.status !== "completed" && result.status !== "capped") throw new Error(result.reason);
++          if (staged) {
++            this.workflowDone++;
++            if (context.evidence) {
++              this.workflowLastStep = context.evidence.step;
++              if (context.call) this.workflowCalls.add(`${context.evidence.step}:${context.call}`);
++            }
++          }
+           return {
+             payload: { agent: agentFile.name, status: result.status, report: result.report },
+             // The report's text is in the session's events, which sync, so its record may sync too.
+@@ -247,6 +320,7 @@ export class TurnRuntime {
+           };
+         } finally {
+           this.pending.delete(task);
++          if (staged) this.workflowRunning = false;
+         }
+       },
+     });
+diff --git a/src/engine/engine.ts b/src/engine/engine.ts
+index 2abe94f366030bbafccec5c29136c7fa0e26d1b3..0551d260850a3d660528d3f25e52ff8eaecba058 100644
+--- a/src/engine/engine.ts
++++ b/src/engine/engine.ts
+@@ -52,6 +52,8 @@ export type EngineOptions = {
+   now?: () => Date;
+   /** Sub-agents the main agent may call, and skills it may load (none unless given). */
+   agents?: readonly AgentFile[];
++  /** Ordered stages required before a research conclusion. */
++  workflow?: readonly string[];
+   skills?: readonly Skill[];
+   /** Where an earlier run of this session left off, when it is resumed. */
+   restore?: RestoredState;
+@@ -290,6 +292,7 @@ export class Engine {
+       core: this.options.core ?? [],
+       evidence: this.evidence,
+       agents: this.options.agents ?? [],
++      workflow: this.options.workflow ?? [],
+       skills: this.options.skills ?? [],
+       calendar,
+       emit: emitFor,
+@@ -305,6 +308,7 @@ export class Engine {
+         ...(main.hurriedSampling ? { hurriedSampling: main.hurriedSampling } : {}),
+       },
+     });
++    const beforeAnswer = () => runtime.incompleteWorkflow(mode === "plan");
+     const memory = this.options.memory?.turnTools({
+       session: this.session,
+       turn,
+@@ -319,6 +323,7 @@ export class Engine {
+         main.system,
+         this.options.asks ? ASKING : NO_ONE_TO_ASK,
+         runtime.agentList(),
++        mode === "auto" ? runtime.workflowGuidance() : "",
+         runtime.skillList(),
+         notes,
+         calendar,
+@@ -375,7 +380,10 @@ export class Engine {
+           {
+             client,
+             registry: mainTools,
+-            emit: emitRun,
++            emit: (event) => {
++              if (event.type !== "model.text.delta" || !beforeAnswer()) emitRun(event);
++            },
++            beforeAnswer,
+             signal: controller.signal,
+             spentTokens: () => usage.inputTokens + usage.outputTokens,
+             evidence: (step, signal) => this.evidence.scope(turn, run, step, signal),
+diff --git a/src/engine/factory.ts b/src/engine/factory.ts
+index c77e562f3f488b5893cebd64e434af37826eacdc..4a0cbe7c133a76d3e4f5ffea5fb8ba22e20f1fe4 100644
+--- a/src/engine/factory.ts
++++ b/src/engine/factory.ts
+@@ -8,6 +8,7 @@
+ import { BUILT_IN, builtinCatalog, type Catalog, matchTools, withSkills } from "../agents/catalog.js";
+ import type { AgentSpec } from "../agents/index.js";
+ import { mainPrompt } from "../agents/prompts.js";
++import { DEFAULT_WORKFLOW, type WorkflowSettings } from "../config/settings.js";
+ 
+ import {
+   APP_NAME,
+@@ -43,6 +44,7 @@ type EngineSettings = {
+   model: ModelRoute;
+   /** What a question and its agents may use; the defaults (step guards only) unless given. */
+   limits?: Limits;
++  workflow?: WorkflowSettings;
+   tauricKey?: string;
+   version: string;
+   /** The clock turns are dated by (tests fix it). */
+@@ -178,7 +180,10 @@ export function createEngine(settings: EngineSettings): Engine {
+       ...(keyFix ? { keyFix } : {}),
+     },
+   );
+-  const offered = dataTools(data, clock);
++  const { sentiment, debate } = settings.workflow ?? DEFAULT_WORKFLOW;
++  const offered = dataTools(data, clock).filter(
++    ([capability]) => sentiment.enabled || capability !== "sentiment",
++  );
+   // Every tool is offered; one whose data no source here serves says so when called, and the
+   // session shows the sign-up nudge then (once).
+   const tools = offered.map(([, tool]) => tool);
+@@ -218,9 +223,21 @@ export function createEngine(settings: EngineSettings): Engine {
+       return capability === undefined || served.has(capability);
+     });
+   const catalog = settings.catalog ?? builtinCatalog();
++  const catalogNames = new Set(catalog.agents.map(({ name }) => name));
++  const runsDebate = debate.enabled && catalogNames.has("bull") && catalogNames.has("bear");
++  const stages = [
++    ...(sentiment.enabled ? ["sentiment"] : []),
++    ...(runsDebate ? Array.from({ length: debate.rounds }, () => ["bull", "bear"]).flat() : []),
++  ];
++  const workflow = stages.filter((name) => catalogNames.has(name));
++  if (workflow.length && catalogNames.has("risk")) workflow.push("risk");
+   const agents = catalog.agents.flatMap((spec) => {
+-    const matched = matchTools(spec.tools, available);
+-    return matched.missing.length
++    if (spec.name === "sentiment" && !sentiment.enabled) return [];
++    if ((spec.name === "bull" || spec.name === "bear") && !runsDebate) return [];
++    // Mandatory stages must be able to explain gaps when a source is absent.
++    const tools = spec.name === "bull" || spec.name === "bear" ? [] : spec.tools;
++    const matched = matchTools(tools, workflow.includes(spec.name) ? main.tools : available);
++    return matched.missing.length && !workflow.includes(spec.name)
+       ? []
+       : [{ ...spec, tools: matched.tools, prompt: withSkills(spec, catalog.skills) }];
+   });
+@@ -237,6 +254,7 @@ export function createEngine(settings: EngineSettings): Engine {
+     main,
+     agents,
+     skills,
++    workflow,
+     limits,
+     version: settings.version,
+     now: clock,
+diff --git a/src/tools/catalog.ts b/src/tools/catalog.ts
+index 94e2e1f7e6706e2d816e3d5190101015aa79a8a4..6935abf1d5852bf7544007df30afa0c383954bcf 100644
+--- a/src/tools/catalog.ts
++++ b/src/tools/catalog.ts
+@@ -20,6 +20,7 @@ import { priceHistoryTool } from "./price-history.js";
+ import { quoteTool } from "./quote.js";
+ import { betaTool, returnsRiskTool } from "./risk.js";
+ import { screenTool } from "./screen.js";
++import { sentimentTool } from "./sentiment.js";
+ import { statementsTool } from "./statements.js";
+ import { tauricViewTool } from "./tauric-view.js";
+ import { technicalsTool } from "./technicals.js";
+@@ -44,6 +45,7 @@ export const DATA_TOOLS: readonly DataToolEntry[] = [
+   { name: "statements", capability: "statements", make: (data) => statementsTool(data.statements) },
+   { name: "filings", capability: "filings", make: (data) => filingsTool(data.filings) },
+   { name: "filing_section", capability: "filings", make: (data) => filingSectionTool(data.filings) },
++  { name: "sentiment", capability: "sentiment", make: (data) => sentimentTool(data.sentiment) },
+   { name: "news", capability: "news", make: (data) => newsTool(data.news) },
+   { name: "article", capability: "news", make: (data) => articleTool(data.news) },
+   { name: "profile", capability: "profiles", make: (data) => profileTool(data.profiles) },
+diff --git a/src/tools/sentiment.ts b/src/tools/sentiment.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5fda2e8b51c07eb638d9c77f1e39846c793ceb63
+--- /dev/null
++++ b/src/tools/sentiment.ts
+@@ -0,0 +1,28 @@
++// Copyright 2026 裴磊
++// SPDX-License-Identifier: Apache-2.0
++import { z } from "zod";
++import type { Sentiment } from "../data/capabilities.js";
++import { SENTIMENT } from "../data/sentiment.js";
++import { defineTool } from "./tool.js";
++import { provenanceOf, symbol } from "./tool-text.js";
++
++export function sentimentTool(sentiment: Sentiment) {
++  return defineTool({
++    name: "sentiment",
++    description:
++      "Read Eastmoney sentiment for one Shanghai or Shenzhen A-share as of the current clock: dated popularity ranks, stock comment scores, attention and participation, hot concepts and recent news headlines. Rank change is latest minus previous (negative means improved).",
++    kind: "data",
++    parallelSafe: true,
++    input: z.object({ symbol }),
++    output: SENTIMENT,
++    label: ({ symbol }) => symbol,
++    async run({ symbol }, { signal }) {
++      const result = await sentiment.snapshot(symbol, { signal });
++      return {
++        payload: result.data,
++        provenance: provenanceOf(result, { subject: symbol, as_of: result.data.as_of }),
++        summary: `${symbol}: ${result.data.rank_history.length} rank observations, ${result.data.headlines.length} headlines`,
++      };
++    },
++  });
++}

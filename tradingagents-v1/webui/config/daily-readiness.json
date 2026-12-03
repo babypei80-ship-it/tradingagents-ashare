@@ -1,0 +1,8 @@
+{
+  "shMin": 4000,
+  "szMin": 4000,
+  "bjMin": 200,
+  "indexFiles": ["sh/lday/sh000001.day", "sz/lday/sz399001.day"],
+  "description": "北京时间信号日，两只指数末条日线日期均须等于信号日，沪深北各市场 .day 文件数均须达到下限。",
+  "source": "本地通达信日线完整性检查的市场文件数阈值"
+}

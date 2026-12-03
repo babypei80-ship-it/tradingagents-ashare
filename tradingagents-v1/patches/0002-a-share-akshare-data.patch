@@ -1,0 +1,910 @@
+diff --git a/src/data/akshare/akshare_bridge.py b/src/data/akshare/akshare_bridge.py
+new file mode 100644
+index 0000000..6b71033
+--- /dev/null
++++ b/src/data/akshare/akshare_bridge.py
+@@ -0,0 +1,274 @@
++# Copyright 2026 裴磊
++# SPDX-License-Identifier: Apache-2.0
++"""Read A-share data with AKShare and return a single JSON response."""
++
++import contextlib
++import json
++import math
++import os
++import re
++import socket
++import sys
++import time
++from datetime import date
++
++SHANGHAI = "Asia/Shanghai"
++FINANCIAL_FIELDS = (
++    "TOTALOPERATEREVE", "PARENTNETPROFIT", "KCFJCXSYJLR",
++    "TOTALOPERATEREVETZ", "PARENTNETPROFITTZ", "XSMLL", "XSJLL",
++    "ROEJQ", "ZCFZL", "EPSJB", "BPS", "MGJYXJJE",
++)
++VALUATION_FIELDS = {
++    "当日收盘价": "close",
++    "总市值": "market_cap",
++    "流通市值": "float_market_cap",
++    "总股本": "total_shares",
++    "流通股本": "float_shares",
++    "PE(TTM)": "pe_ttm",
++    "PE(静)": "pe_static",
++    "市净率": "pb",
++    "PEG值": "peg",
++    "市现率": "pcf",
++    "市销率": "ps",
++}
++
++
++class BridgeError(Exception):
++    def __init__(self, kind, message):
++        super().__init__(message)
++        self.kind = kind
++
++
++def configure_proxy():
++    mode = os.environ.get("INVEST_MODE", "local" if os.name == "nt" else "proxy").strip().lower()
++    keys = ("ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "http_proxy", "https_proxy")
++    if mode == "local":
++        for key in keys:
++            os.environ.pop(key, None)
++        return
++    if mode != "proxy":
++        raise BridgeError("invalid", "INVEST_MODE must be proxy or local")
++    try:
++        with socket.create_connection(("127.0.0.1", 1080), timeout=1):
++            pass
++    except OSError as error:
++        raise BridgeError("unavailable", "proxy 模式需要本机 1080 端口已有可用的本地代理（INVEST_MODE=local 可直连）") from error
++
++    for key in keys:
++        os.environ[key] = "socks5h://127.0.0.1:1080"
++    exceptions = {}
++    for value in (os.environ.get("NO_PROXY", ""), os.environ.get("no_proxy", ""), "127.0.0.1,localhost"):
++        for entry in value.split(","):
++            entry = entry.strip()
++            if entry:
++                exceptions.setdefault(entry.casefold(), entry)
++    os.environ["NO_PROXY"] = os.environ["no_proxy"] = ",".join(exceptions.values())
++
++
++def number(value):
++    try:
++        value = float(value)
++        return value if math.isfinite(value) else None
++    except (TypeError, ValueError, OverflowError):
++        return None
++
++
++def string(value):
++    return None if pd.isna(value) else str(value)
++
++
++def source_date(value):
++    try:
++        return date.fromisoformat(str(value)[:10]).isoformat()
++    except ValueError:
++        return None
++
++
++def require_columns(rows, *columns):
++    for column in columns:
++        if column not in rows:
++            raise BridgeError("unavailable", f"AKShare response is missing {column}")
++
++
++def require_data(rows, description):
++    if not rows:
++        raise BridgeError("no_data", f"no {description} in the requested date range")
++    return rows
++
++
++def financials(code, market, as_of, period_type, limit):
++    rows = ak.stock_financial_analysis_indicator_em(symbol=f"{code}.{market}", indicator="按报告期")
++    require_columns(rows, "NOTICE_DATE", "REPORT_DATE")
++    reports = []
++    for row in rows.to_dict("records"):
++        report_date = source_date(row["REPORT_DATE"])
++        notice_date = source_date(row["NOTICE_DATE"])
++        if not report_date or not notice_date or notice_date > as_of:
++            continue
++        if period_type == "annual" and not report_date.endswith("-12-31"):
++            continue
++        reports.append({
++            "report_date": report_date,
++            "notice_date": notice_date,
++            "report_name": string(row.get("REPORT_DATE_NAME")),
++            "currency": string(row.get("CURRENCY")),
++            **{field: number(row.get(field)) for field in FINANCIAL_FIELDS},
++        })
++    reports.sort(key=lambda row: row["report_date"], reverse=True)
++    return require_data(reports[:limit], "financial reports")
++
++
++def valuation(code, as_of):
++    rows = ak.stock_value_em(symbol=code)
++    if rows.empty:
++        raise BridgeError("no_data", "no valuation data")
++    require_columns(rows, "数据日期")
++    latest_date = ""
++    latest = None
++    for row in rows.to_dict("records"):
++        day = source_date(row["数据日期"])
++        if day and latest_date <= day <= as_of:
++            latest_date, latest = day, row
++    if latest is None:
++        raise BridgeError("no_data", "no valuation on or before the requested date")
++    return {
++        "date": latest_date,
++        **{field: number(latest.get(column)) for column, field in VALUATION_FIELDS.items()},
++    }
++
++
++def shanghai_time(value):
++    timestamp = pd.Timestamp(value)
++    if pd.isna(timestamp):
++        raise ValueError("missing timestamp")
++    return timestamp.tz_localize(SHANGHAI) if timestamp.tzinfo is None else timestamp.tz_convert(SHANGHAI)
++
++
++def news_bound(value, end=False):
++    if not isinstance(value, str):
++        raise ValueError("expected a date or ISO timestamp")
++    if end and len(value) == 10:
++        value += "T23:59:59.999999999"
++    return shanghai_time(value)
++
++
++def news(code, args, limit):
++    try:
++        latest = news_bound(args["as_of"], end=True)
++        since = news_bound(args["since"]) if args.get("since") is not None else None
++        until = news_bound(args["until"], end=True) if args.get("until") is not None else latest
++    except (KeyError, ValueError, TypeError, OverflowError) as error:
++        raise BridgeError("invalid", "expected as_of and optional since/until as dates or ISO timestamps") from error
++    latest = min(latest, until)
++
++    rows = ak.stock_news_em(symbol=code)
++    if rows.empty:
++        raise BridgeError("no_data", "no stock news")
++    require_columns(rows, "新闻标题", "发布时间")
++    articles = []
++    for row in rows.to_dict("records"):
++        try:
++            published = shanghai_time(row["发布时间"])
++        except (ValueError, TypeError, OverflowError):
++            continue
++        title = string(row["新闻标题"])
++        if not title or published > latest or (since is not None and published < since):
++            continue
++        summary = string(row.get("新闻内容"))
++        articles.append((published, {
++            "title": title,
++            "summary": summary[:300] if summary is not None else None,
++            "published_at": published.isoformat(),
++            "publisher": string(row.get("文章来源")),
++            "url": string(row.get("新闻链接")),
++        }))
++    articles.sort(key=lambda entry: entry[0], reverse=True)
++    return require_data([article for _, article in articles[:limit]], "stock news")
++
++
++def stock_list():
++    from requests.exceptions import ConnectionError as RequestsConnectionError, RequestException, Timeout
++
++    for attempt in range(3):
++        try:
++            rows = ak.stock_info_a_code_name()
++            break
++        except OSError as error:
++            # Requests errors inherit OSError, including non-network errors such as HTTPError.
++            if isinstance(error, RequestException) and not isinstance(error, (RequestsConnectionError, Timeout)):
++                raise
++            if attempt == 2:
++                raise
++            time.sleep(2)
++    listings = []
++    if not rows.empty:
++        require_columns(rows, "code", "name")
++        for code, name in rows[["code", "name"]].itertuples(index=False, name=None):
++            code = str(code).zfill(6)
++            if re.fullmatch(r"[0-9]{6}", code) and not pd.isna(name):
++                listings.append({"code": code, "name": str(name)})
++    if not listings:
++        raise BridgeError("no_data", "no A-share listings")
++    return listings
++
++
++def run(command, code, args):
++    if command == "stock_list":
++        return stock_list()
++    if command in ("financials", "news"):
++        limit = args.get("limit")
++        if type(limit) is not int or limit < 1:
++            raise BridgeError("invalid", "limit must be a positive integer")
++    if command == "news":
++        return news(code, args, limit)
++
++    as_of = args.get("as_of")
++    if not isinstance(as_of, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of) or not source_date(as_of):
++        raise BridgeError("invalid", "as_of must be a date in YYYY-MM-DD format")
++    if command == "valuation":
++        return valuation(code, as_of)
++
++    market = args.get("market")
++    if market not in ("SH", "SZ"):
++        raise BridgeError("invalid", "market must be SH or SZ")
++    if command == "profile":
++        report = financials(code, market, as_of, "quarterly", 1)[0]
++        time.sleep(2)
++        return {"financial": report, "valuation": valuation(code, as_of)}
++
++    period_type = args.get("period_type")
++    if period_type not in ("annual", "quarterly"):
++        raise BridgeError("invalid", "period_type must be annual or quarterly")
++    return financials(code, market, as_of, period_type, limit)
++
++
++def main():
++    global ak, pd
++    try:
++        try:
++            command, code, raw_args = sys.argv[1:]
++            args = json.loads(raw_args)
++        except ValueError as error:
++            raise BridgeError("invalid", "expected <command> <6-digit code> <JSON parameters>") from error
++        if command not in ("financials", "valuation", "profile", "news", "stock_list"):
++            raise BridgeError("invalid", "unknown command")
++        if not isinstance(args, dict) or (command != "stock_list" and not re.fullmatch(r"[0-9]{6}", code)):
++            raise BridgeError("invalid", "expected a 6-digit code and a JSON object")
++        configure_proxy()
++        with contextlib.redirect_stdout(sys.stderr):
++            try:
++                import akshare as ak
++                import pandas as pd
++            except Exception as error:
++                raise BridgeError("unavailable", f"install akshare and pandas ({str(error)[-300:]})") from error
++            data = run(command, code, args)
++        response = {"ok": True, "data": data}
++    except BridgeError as error:
++        response = {"ok": False, "kind": error.kind, "message": str(error)}
++    except Exception as error:
++        response = {"ok": False, "kind": "unavailable", "message": str(error)[-300:] or type(error).__name__}
++    print(json.dumps(response, allow_nan=False))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/src/data/akshare/provider.ts b/src/data/akshare/provider.ts
+new file mode 100644
+index 0000000..cd6131e
+--- /dev/null
++++ b/src/data/akshare/provider.ts
+@@ -0,0 +1,427 @@
++// Copyright 2026 裴磊
++// SPDX-License-Identifier: Apache-2.0
++import { execFile } from "node:child_process";
++import { createHash, randomUUID } from "node:crypto";
++import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { setTimeout as delay } from "node:timers/promises";
++import { fileURLToPath } from "node:url";
++import { z } from "zod";
++import type { Clock } from "../../contracts/dates.js";
++import type { Call, DataProvider, InstrumentMatch } from "../capabilities.js";
++import { DataError } from "../errors.js";
++import { parseInstrument } from "../instrument-key.js";
++
++const SOURCE = "AKShare";
++const WINDOWS = process.platform === "win32";
++const DEFAULT_SCRIPT = fileURLToPath(new URL("../../../src/data/akshare/akshare_bridge.py", import.meta.url));
++const SHANGHAI_TIME = new Intl.DateTimeFormat("sv-SE", {
++  timeZone: "Asia/Shanghai",
++  dateStyle: "short",
++  timeStyle: "medium",
++});
++const LINES = [
++  ["TOTALOPERATEREVE", "revenue (营业总收入)", "CNY"],
++  ["PARENTNETPROFIT", "net profit attributable to shareholders (归母净利润)", "CNY"],
++  ["KCFJCXSYJLR", "adjusted net profit (扣非净利润)", "CNY"],
++  ["TOTALOPERATEREVETZ", "revenue growth YoY (营收同比)", "%"],
++  ["PARENTNETPROFITTZ", "net profit growth YoY (净利同比)", "%"],
++  ["XSMLL", "gross margin (销售毛利率)", "%"],
++  ["XSJLL", "net margin (销售净利率)", "%"],
++  ["ROEJQ", "weighted ROE (加权ROE)", "%"],
++  ["ZCFZL", "debt to assets (资产负债率)", "%"],
++  ["EPSJB", "basic EPS (基本EPS)", "CNY/share"],
++  ["BPS", "book value per share (每股净资产)", "CNY/share"],
++  ["MGJYXJJE", "operating cash flow per share (每股经营现金流)", "CNY/share"],
++] as const;
++
++const FINANCIAL = z
++  .object({
++    report_date: z.string(),
++    notice_date: z.string(),
++    report_name: z.string().nullable(),
++    currency: z.string().nullable(),
++  })
++  .catchall(z.number().nullable());
++const PROFILE = z.object({
++  financial: FINANCIAL,
++  valuation: z.object({
++    date: z.string(),
++    market_cap: z.number().nullable(),
++    total_shares: z.number().nullable(),
++    float_shares: z.number().nullable(),
++    pe_ttm: z.number().nullable(),
++    pb: z.number().nullable(),
++    ps: z.number().nullable(),
++    peg: z.number().nullable(),
++  }),
++});
++const ARTICLES = z.array(
++  z.object({
++    title: z.string(),
++    summary: z.string().nullable(),
++    published_at: z.string(),
++    publisher: z.string().nullable(),
++    url: z.string().nullable(),
++  }),
++);
++const STOCK_LIST = z.array(z.object({ code: z.string().regex(/^\d{6}$/), name: z.string() }));
++const STOCK_CACHE = z.object({ fetched_at: z.iso.datetime({ offset: true }), rows: STOCK_LIST });
++const A_SHARE_CODE = /^(?:\d{6}(?:\.(?:SS|SH|SZ))?|(?:XSHG|XSHE):\d{6})$/i;
++const A_SHARE_VENUE = /^(?:XSHG|XSHE):/i;
++const HAN = /\p{Script=Han}/u;
++const RESULT = z.discriminatedUnion("ok", [
++  z.object({ ok: z.literal(true), data: z.unknown() }),
++  z.object({
++    ok: z.literal(false),
++    kind: z.enum(["unavailable", "no_data", "invalid"]),
++    message: z.string(),
++  }),
++]);
++
++function cnListing(symbol: unknown) {
++  if (typeof symbol !== "string") return undefined;
++  const { kind, id } = parseInstrument(symbol);
++  if (kind === "security" && (id.startsWith("XSHG:") || id.startsWith("XSHE:"))) {
++    const venue = id.slice(0, 4);
++    return {
++      code: id.slice(5),
++      market: venue === "XSHG" ? "SH" : "SZ",
++      instrument: { key: id, currency: "CNY", venue },
++    };
++  }
++}
++
++function listingOf(symbol: unknown) {
++  const listing = cnListing(symbol);
++  if (!listing)
++    throw new DataError("unsupported", "AKShare covers XSHG and XSHE securities", { source: SOURCE });
++  return listing;
++}
++
++function unavailable(reason: string): DataError {
++  return new DataError("unavailable", `AKShare unavailable: ${reason}`, { source: SOURCE });
++}
++
++let queue = Promise.resolve();
++let nextStart = 0;
++
++/** Queue across provider instances, with a two-second gap after exit as a profile makes two requests. */
++async function serialized<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
++  const cancelled = () => unavailable("request cancelled");
++  const pending = queue.then(async () => {
++    if (signal?.aborted) throw cancelled();
++    try {
++      const wait = Math.ceil(nextStart - performance.now());
++      if (wait > 0) await delay(wait, undefined, { signal });
++    } catch {
++      throw cancelled();
++    }
++    if (signal?.aborted) throw cancelled();
++    try {
++      return await run();
++    } finally {
++      nextStart = performance.now() + 2_000;
++    }
++  });
++  queue = pending.then(
++    () => undefined,
++    () => undefined,
++  );
++  if (!signal) return pending;
++  // Reject promptly even when the request is still queued. The queue keeps waiting for the child to close.
++  let abort = () => {};
++  const aborted = new Promise<never>((_, reject) => {
++    abort = () => reject(cancelled());
++    if (signal.aborted) abort();
++    else signal.addEventListener("abort", abort, { once: true });
++  });
++  try {
++    return await Promise.race([pending, aborted]);
++  } finally {
++    signal.removeEventListener("abort", abort);
++  }
++}
++
++async function execute(command: string, code: string, args: object, signal?: AbortSignal): Promise<string> {
++  const python = process.env.TA_AKSHARE_PYTHON || (WINDOWS ? "python" : "python3");
++  const script = process.env.TA_AKSHARE_SCRIPT || DEFAULT_SCRIPT;
++  const configured = Number(process.env.TA_AKSHARE_TIMEOUT_MS);
++  const defaultTimeout = command === "stock_list" ? 150_000 : 60_000;
++  const timeout =
++    Number.isInteger(configured) && configured > 0 && configured <= 2_147_483_647
++      ? configured
++      : defaultTimeout;
++  const env = { ...process.env, INVEST_MODE: process.env.INVEST_MODE ?? (WINDOWS ? "local" : "proxy") };
++
++  let closed: Promise<void> | undefined;
++  const result = new Promise<string>((resolve, reject) => {
++    const child = execFile(
++      python,
++      [script, command, code, JSON.stringify(args)],
++      { env, signal, timeout, killSignal: "SIGKILL", windowsHide: true },
++      (error, stdout, stderr) => {
++        if (!error) {
++          resolve(stdout);
++          return;
++        }
++        if (error.code === "ENOENT") {
++          reject(unavailable(`python not found at ${python}; set TA_AKSHARE_PYTHON`));
++          return;
++        }
++        if (signal?.aborted) {
++          reject(unavailable("request cancelled"));
++          return;
++        }
++        const tail = stderr.trimEnd().slice(-300);
++        const reason = error.killed
++          ? `bridge timed out after ${timeout} ms`
++          : `bridge failed (${error.code ?? error.signal ?? "unknown error"})`;
++        reject(unavailable(tail ? `${reason}: ${tail}` : reason));
++      },
++    );
++    closed = new Promise((resolveClose) => child.once("close", resolveClose));
++  });
++  try {
++    return await result;
++  } finally {
++    await closed;
++  }
++}
++
++async function read<T>(
++  command: string,
++  code: string,
++  args: object,
++  schema: z.ZodType<T>,
++  call?: Call,
++): Promise<T> {
++  let raw: unknown;
++  try {
++    raw = JSON.parse(await serialized(() => execute(command, code, args, call?.signal), call?.signal));
++  } catch (error) {
++    if (error instanceof DataError) throw error;
++    throw unavailable(
++      error instanceof SyntaxError ? "bridge returned invalid JSON" : "could not run the Python bridge",
++    );
++  }
++  const result = RESULT.safeParse(raw);
++  if (!result.success) throw unavailable("bridge returned an invalid response");
++  if (!result.data.ok) {
++    const { kind, message } = result.data;
++    throw new DataError(kind, `AKShare ${kind}: ${message}`, { source: SOURCE });
++  }
++  const data = schema.safeParse(result.data.data);
++  if (!data.success) throw unavailable(`bridge returned invalid ${command} data`);
++  return data.data;
++}
++
++function shanghaiTime(now: Date): string {
++  return `${SHANGHAI_TIME.format(now).replace(" ", "T")}+08:00`;
++}
++
++async function stockList(call?: Call): Promise<z.infer<typeof STOCK_LIST>> {
++  const home = process.env.TRADINGAGENTS_HOME;
++  const dir =
++    process.env.TA_AKSHARE_CACHE_DIR ||
++    (home ? join(home, "cache", "akshare") : join(tmpdir(), "tradingagents-akshare"));
++  const path = join(dir, "akshare-a-share-list.json");
++  const configured = process.env.TA_AKSHARE_LIST_TTL_HOURS?.trim();
++  const hours = configured ? Number(configured) : 24;
++  const ttl = (Number.isFinite(hours) && hours >= 0 ? hours : 24) * 3_600_000;
++  const cache: unknown = await readFile(path, "utf8")
++    .then(JSON.parse)
++    .catch(() => undefined);
++  const cached = STOCK_CACHE.safeParse(cache);
++  if (call?.signal?.aborted) throw unavailable("request cancelled");
++  if (cached.success && Date.now() - Date.parse(cached.data.fetched_at) < ttl) return cached.data.rows;
++
++  let rows: z.infer<typeof STOCK_LIST>;
++  try {
++    rows = await read("stock_list", "", {}, STOCK_LIST, call);
++  } catch (error) {
++    if (cached.success && !call?.signal?.aborted) return cached.data.rows;
++    throw error;
++  }
++
++  const temp = join(dir, `akshare-a-share-list.${randomUUID()}.tmp`);
++  try {
++    await mkdir(dir, { recursive: true });
++    await writeFile(temp, JSON.stringify({ fetched_at: new Date().toISOString(), rows }), { flag: "wx" });
++    await rename(temp, path);
++  } catch {
++    // The freshly fetched list can still answer the search when the cache is unwritable.
++    await rm(temp, { force: true }).catch(() => undefined);
++  }
++  return rows;
++}
++
++function stockMatch(key: string, name: string | null): InstrumentMatch {
++  return {
++    key,
++    name,
++    type: "stock",
++    listing_state: "listed",
++    serves: cnListing(key) ? ["quotes", "priceHistory", "statements", "profiles", "news"] : [],
++  };
++}
++
++async function searchStocks(
++  query: string,
++  kind: string | undefined,
++  call?: Call,
++): Promise<InstrumentMatch[]> {
++  if (kind !== undefined && kind !== "stock" && kind !== "security") return [];
++  const compact = query.replace(/\s+/g, "");
++  const key = A_SHARE_CODE.test(compact) ? parseInstrument(compact).id : undefined;
++  if (!key && !HAN.test(compact)) return [];
++  const code = key?.split(":").at(-1);
++  const explicitVenue = compact.includes(":") || compact.includes(".");
++  let stocks: z.infer<typeof STOCK_LIST>;
++  try {
++    stocks = await stockList(call);
++  } catch (error) {
++    if (call?.signal?.aborted) throw error;
++    if (key) return [stockMatch(key, null)];
++    const reason = error instanceof DataError ? ` ${error.message}` : "";
++    throw new DataError("unavailable", `A-share name search needs the AKShare stock list.${reason}`, {
++      source: SOURCE,
++    });
++  }
++  if (key) {
++    const match = stocks.find(
++      (stock) => stock.code === code && (!explicitVenue || parseInstrument(stock.code).id === key),
++    );
++    return match ? [stockMatch(key, match.name)] : [];
++  }
++
++  const normalize = (name: string) => name.normalize("NFKC").replace(/\s+/g, "").toUpperCase();
++  const needle = normalize(compact);
++  return stocks
++    .map((stock) => ({ stock, name: normalize(stock.name) }))
++    .filter(({ name }) => name.includes(needle))
++    .map(({ stock, name }) => ({ stock, rank: name === needle ? 0 : name.startsWith(needle) ? 1 : 2 }))
++    .sort((a, b) => a.rank - b.rank)
++    .slice(0, 10)
++    .map(({ stock }) => stockMatch(parseInstrument(stock.code).id, stock.name));
++}
++
++export function akshareProvider({ now }: { now: Clock }): DataProvider {
++  return {
++    name: SOURCE,
++    covers(capability, method, [target]) {
++      if (capability === "instruments" && method === "search") {
++        if (typeof target !== "string") return false;
++        const query = target.replace(/\s+/g, "");
++        return A_SHARE_CODE.test(query) || A_SHARE_VENUE.test(query) || HAN.test(query);
++      }
++      const symbol =
++        capability === "news" && method === "articles" ? (target as { symbol?: unknown })?.symbol : target;
++      return Boolean(cnListing(symbol));
++    },
++    capabilities: {
++      instruments: {
++        search: searchStocks,
++      },
++      statements: {
++        async statement(symbol, query, call) {
++          const { code, market, instrument } = listingOf(symbol);
++          if (query.statement !== "income_statement") {
++            throw new DataError("unsupported", "AKShare offers financial summaries via income_statement", {
++              source: SOURCE,
++            });
++          }
++          const succession = { registrants: [], stopsAt: [] };
++          if (query.after !== undefined) return { instrument, periods: [], succession, next_cursor: null };
++          const rows = await read(
++            "financials",
++            code,
++            {
++              as_of: shanghaiTime(now()).slice(0, 10),
++              market,
++              period_type: query.periodType,
++              limit: query.limit,
++            },
++            z.array(FINANCIAL),
++            call,
++          );
++          return {
++            instrument,
++            succession,
++            next_cursor: null,
++            periods: rows.map((row) => ({
++              period_end: row.report_date,
++              lines: LINES.map(([field, name, unit]) => ({
++                line: query.periodType === "quarterly" ? `${name} [cumulative YTD]` : name,
++                value: row[field] ?? null,
++                unit,
++                sources: [
++                  {
++                    accession: `AKShare:${code}:${row.report_date}`,
++                    form: row.report_name || "report",
++                    accepted_at: row.notice_date,
++                    cik: "",
++                    predecessor: false,
++                  },
++                ],
++              })),
++            })),
++          };
++        },
++      },
++      profiles: {
++        async profile(symbol, call) {
++          const { code, market, instrument } = listingOf(symbol);
++          const { financial, valuation } = await read(
++            "profile",
++            code,
++            { as_of: shanghaiTime(now()).slice(0, 10), market },
++            PROFILE,
++            call,
++          );
++          const fraction = (value: number | null | undefined) => (value == null ? null : value / 100);
++          return {
++            instrument,
++            market_cap: valuation.market_cap,
++            market_cap_basis: "stated",
++            market_cap_price_date: valuation.date,
++            dataset_status: { refreshed_at: valuation.date },
++            pe_ratio: valuation.pe_ttm,
++            price_to_book: valuation.pb,
++            price_to_sales: valuation.ps,
++            peg_ratio: valuation.peg,
++            shares_outstanding: valuation.total_shares,
++            float_shares: valuation.float_shares,
++            return_on_equity: fraction(financial.ROEJQ),
++            profit_margin: fraction(financial.XSJLL),
++          };
++        },
++      },
++      news: {
++        async articles(query, call) {
++          const { code } = listingOf(query.symbol);
++          const { since, until, limit } = query;
++          const articles = await read(
++            "news",
++            code,
++            { as_of: shanghaiTime(now()), since, until, limit },
++            ARTICLES,
++            call,
++          );
++          return {
++            articles: articles.map(({ title, publisher, url, published_at, summary }) => ({
++              id: `akshare:${url || createHash("sha256").update(title).digest("hex")}`,
++              title,
++              publisher,
++              url,
++              published_at,
++              annotations: { summary },
++            })),
++            next_cursor: null,
++          };
++        },
++      },
++    },
++  };
++}
+diff --git a/src/data/capabilities.ts b/src/data/capabilities.ts
+index 4031296..c0726f3 100644
+--- a/src/data/capabilities.ts
++++ b/src/data/capabilities.ts
+@@ -890,5 +890,7 @@ export type DataProvider = {
+   name: string;
+   /** Its data may be copied with a synced session; another's stays on this computer. */
+   syncs?: true;
++  /** Whether to include this provider in the chain for a particular request. */
++  covers?(capability: Capability, method: string, args: readonly unknown[]): boolean;
+   capabilities: { [Name in Capability]?: Implementation<Capabilities[Name]> };
+ };
+diff --git a/src/data/instrument-key.ts b/src/data/instrument-key.ts
+index ced73af..984b543 100644
+--- a/src/data/instrument-key.ts
++++ b/src/data/instrument-key.ts
+@@ -13,6 +13,15 @@ type InstrumentKind = (typeof INSTRUMENT_KINDS)[number];
+ type ParsedInstrument = { kind: InstrumentKind; id: string };
+ 
+ function securityId(id: string): string {
++  // An explicit exchange suffix takes precedence over the exchange inferred from the code range.
++  const listed = /^(\d{6})\.(SS|SH|SZ|BJ)$/i.exec(id);
++  if (listed) {
++    const suffix = listed[2]?.toUpperCase();
++    const venue = suffix === "SZ" ? "XSHE" : suffix === "BJ" ? "XBSE" : "XSHG";
++    return `${venue}:${listed[1]}`;
++  }
++  const hongKong = /^(\d{1,5})\.HK$/i.exec(id);
++  if (hongKong) return `XHKG:${Number(hongKong[1])}`;
+   if (/^6\d{5}$/.test(id)) return `XSHG:${id}`;
+   if (/^[03]\d{5}$/.test(id)) return `XSHE:${id}`;
+   if (/^(?:[48]\d|92)\d{4}$/.test(id)) return `XBSE:${id}`;
+diff --git a/src/data/router.ts b/src/data/router.ts
+index 9677586..58645d9 100644
+--- a/src/data/router.ts
++++ b/src/data/router.ts
+@@ -61,7 +61,12 @@ type Routed = {
+ };
+ 
+ type Method = (...args: unknown[]) => Promise<unknown>;
+-type Link = { source: string; implementation: Partial<Record<string, Method>>; syncs?: true };
++type Link = {
++  source: string;
++  implementation: Partial<Record<string, Method>>;
++  covers?: DataProvider["covers"];
++  syncs?: true;
++};
+ 
+ /** The providers a setup has, by name. */
+ export type Providers = { readonly [Name in ProviderName]?: DataProvider };
+@@ -84,6 +89,7 @@ export function route(providers: Providers, { keyFix }: { keyFix?: KeyFix } = {}
+             {
+               source: provider.name,
+               implementation: implementation as unknown as Partial<Record<string, Method>>,
++              covers: provider.covers?.bind(provider),
+               ...(provider.syncs ? { syncs: true as const } : {}),
+             },
+           ]
+@@ -112,8 +118,11 @@ async function call(
+   args: unknown[],
+   keyFix: KeyFix | undefined,
+ ): Promise<Sourced<unknown>> {
+-  // The providers that serve this method: one may serve a capability's other methods only.
+-  const serving = chain.filter((link) => link.implementation[method]);
++  const covered = chain.filter(
++    (link) => link.implementation[method] && (link.covers?.(capability, method, args) ?? true),
++  );
++  // Instrument search uses the first covering catalog so an outage cannot switch to a different market.
++  const serving = capability === "instruments" ? covered.slice(0, 1) : covered;
+   if (!serving.length) {
+     throw new DataError(
+       "not_configured",
+diff --git a/src/data/routes.ts b/src/data/routes.ts
+index 1415186..3e8fccf 100644
+--- a/src/data/routes.ts
++++ b/src/data/routes.ts
+@@ -1,26 +1,25 @@
+ // Copyright 2026 Tauric Research
+ // SPDX-License-Identifier: Apache-2.0
+ /**
+- * The one place that says which providers serve each capability, in order: Tauric first, then Yahoo
+- * where Yahoo serves it (quotes and daily price history); prediction-market odds come from Polymarket.
+- * A provider that is not configured, or does not implement the method asked, is skipped.
++ * The providers that serve each capability, in order. The router skips providers that are
++ * unconfigured, lack the requested method, or do not cover the request.
+  */
+ import type { Capability } from "./capabilities.js";
+ 
+-export type ProviderName = "tauric" | "yahoo" | "polymarket";
++export type ProviderName = "tauric" | "yahoo" | "polymarket" | "akshare";
+ 
+ export const ROUTES: { readonly [Name in Capability]: readonly ProviderName[] } = {
+   quotes: ["tauric", "yahoo"],
+   priceHistory: ["tauric", "yahoo"],
+-  statements: ["tauric"],
++  statements: ["akshare", "tauric"],
+   filings: ["tauric"],
+-  news: ["tauric"],
+-  profiles: ["tauric"],
++  news: ["akshare", "tauric"],
++  profiles: ["akshare", "tauric"],
+   ownership: ["tauric"],
+   corporateActions: ["tauric"],
+   technicals: ["tauric"],
+   macroSeries: ["tauric"],
+-  instruments: ["tauric"],
++  instruments: ["akshare", "tauric"],
+   syntheses: ["tauric"],
+   crossSections: ["tauric"],
+   markets: ["tauric"],
+diff --git a/src/engine/factory.ts b/src/engine/factory.ts
+index 7cdc171..c77e562 100644
+--- a/src/engine/factory.ts
++++ b/src/engine/factory.ts
+@@ -18,6 +18,7 @@ import {
+   type RouteName,
+ } from "../contracts/index.js";
+ import { DEFAULT_LIMITS, type Limits, MODEL, SYNC } from "../contracts/limits.js";
++import { akshareProvider } from "../data/akshare/provider.js";
+ import type { Capability, DailyBars, PriceHistory } from "../data/capabilities.js";
+ import { DataError } from "../data/errors.js";
+ import { PolymarketClient } from "../data/polymarket/client.js";
+@@ -257,7 +258,7 @@ export function createEngine(settings: EngineSettings): Engine {
+   });
+ }
+ 
+-/** The providers a setup has: Tauric with a key; Yahoo and Polymarket need none. */
++/** The providers a setup has: Tauric with a key; Yahoo, Polymarket and AKShare need none. */
+ export function dataProviders(
+   settings: Pick<EngineSettings, "tauricKey" | "fetch">,
+   clock: Clock = () => new Date(),
+@@ -275,6 +276,7 @@ export function dataProviders(
+       : {}),
+     yahoo: yahooProvider({ now: clock, ...(settings.fetch ? { fetch: settings.fetch } : {}) }),
+     polymarket: polymarketProvider(new PolymarketClient(settings.fetch ?? fetch)),
++    akshare: akshareProvider({ now: clock }),
+   };
+ }
+ 
+diff --git a/src/tools/company.ts b/src/tools/company.ts
+index 7235988..2095a94 100644
+--- a/src/tools/company.ts
++++ b/src/tools/company.ts
+@@ -63,7 +63,8 @@ export function profileTool(profiles: Profiles) {
+     name: "profile",
+     description:
+       "What a US-listed company is and its current key figures: sector and industry, country, market cap, valuation " +
+-      "ratios, margins, growth, cash and debt, with when they were refreshed.",
++      "ratios, margins, growth, cash and debt, with when they were refreshed. For A-shares (XSHG/XSHE), " +
++      "AKShare provides valuation and key ratios.",
+     kind: "data",
+     parallelSafe: true,
+     input: z.object({ symbol }),
+diff --git a/src/tools/instruments.ts b/src/tools/instruments.ts
+index d0475a3..bde8201 100644
+--- a/src/tools/instruments.ts
++++ b/src/tools/instruments.ts
+@@ -38,7 +38,7 @@ export function findInstrumentTool(instruments: Instruments) {
+     description:
+       "Find instruments by name or code (gold, crude oil, S&P 500, euro dollar, bitcoin, CPI) and get their keys " +
+       "for quote, price_history, technicals and macro_series, with the tools that serve each. A US stock's ticker " +
+-      "works in those tools as it is.",
++      "works in those tools as it is. Find A-shares by their six-digit code or Chinese short name, such as 贵州茅台.",
+     kind: "data",
+     parallelSafe: true,
+     input: z.object({
+diff --git a/src/tools/statements.ts b/src/tools/statements.ts
+index a85750c..a606d7d 100644
+--- a/src/tools/statements.ts
++++ b/src/tools/statements.ts
+@@ -58,7 +58,8 @@ export function statementsTool(statements: Statements) {
+     description:
+       "One financial statement of a US-listed company from its SEC filings, newest period first, each value with the " +
+       "filing it comes from. Up to 3 periods per call; page with `after`. Every line can be referenced, such as " +
+-      `${referenceTo("e4", "periods[0].lines")}. For trailing twelve months, add the last four quarters with calc.`,
++      `${referenceTo("e4", "periods[0].lines")}. For US trailing twelve months, add the last four quarters with calc. ` +
++      "For A-shares (XSHG/XSHE), income_statement gives AKShare financial summaries with cumulative YTD quarterly figures.",
+     kind: "data",
+     parallelSafe: true,
+     input: z.object({
+diff --git a/src/tools/tool-text.ts b/src/tools/tool-text.ts
+index 8e0ee8e..ebaca53 100644
+--- a/src/tools/tool-text.ts
++++ b/src/tools/tool-text.ts
+@@ -74,7 +74,11 @@ export const symbol = z
+   .trim()
+   .transform((value) => value.replace(/^security:/i, ""))
+   .pipe(z.string().regex(/^[A-Za-z0-9.:-]{1,32}$/, "a ticker such as AAPL, or MIC:SYMBOL"))
+-  .describe("A US ticker such as AAPL, or MIC:SYMBOL such as XNAS:AAPL when a ticker is ambiguous")
++  .describe(
++    "A US ticker such as AAPL, or MIC:SYMBOL such as XNAS:AAPL. For A-shares and Hong Kong stocks, use " +
++      "numeric codes (600519, 000001, 00700), exchange-qualified codes (XSHG:600519, XSHE:000001, XHKG:700), " +
++      "or suffixes (600519.SS, 600519.SH, 000001.SZ, 0700.HK).",
++  )
+   .transform((value) => value.toUpperCase());
+ 
+ /** "Apple Inc. (security:AAPL, XNAS, USD)", with the listing's state when it is no longer listed. */
