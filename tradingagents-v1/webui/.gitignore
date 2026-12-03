@@ -1,5 +1,10 @@
 # Keep the Windows puller visible under the repository-wide tools/ ignore rule.
 !/tools/
 /tools/*
+!/tools/build-industry-map.py
+!/tools/notify-trade.ps1
+!/tools/test_build_industry_map.py
+!/tools/test_update_daily.py
+!/tools/update-daily.py
 !/tools/cloud-pull/
 /tools/cloud-pull/config.json
